@@ -1,0 +1,1086 @@
+#include "VnReaderActivity.h"
+
+#include <Arduino.h>
+#include <GfxRenderer.h>
+#include <HalDisplay.h>
+#include <HalStorage.h>
+#include <Logging.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+#include "CrossPointSettings.h"
+#include "MappedInputManager.h"
+#include "components/UITheme.h"
+#include "fontIds.h"
+
+namespace {
+constexpr const char* kLogPath = "/vn_v1_debug.txt";
+constexpr char kSaveMagic[4] = {'V', 'N', 's', 'v'};
+constexpr uint32_t kSaveVersionV1 = 1;
+constexpr uint32_t kSaveVersionV2 = 2;
+constexpr size_t kSnippetBytes = 48;
+constexpr size_t kV2HeaderBytes = 20 + kSnippetBytes;  // magic(4)+ver(4)+pc(4)+frame(4)+page(4)+snippet(48)
+constexpr size_t kMaxHistoryBytes = 4096;
+constexpr int kSlotCount = 4;
+constexpr int kHintBarH = 34;
+
+void writeU32(uint8_t* dst, uint32_t v) {
+  dst[0] = static_cast<uint8_t>(v & 0xFF);
+  dst[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+  dst[2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+  dst[3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+}
+
+uint32_t readU32(const uint8_t* src) {
+  return static_cast<uint32_t>(src[0]) | (static_cast<uint32_t>(src[1]) << 8) |
+         (static_cast<uint32_t>(src[2]) << 16) | (static_cast<uint32_t>(src[3]) << 24);
+}
+
+std::string utf8Truncate(const std::string& s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return s;
+  size_t cut = maxBytes;
+  while (cut > 0 && (static_cast<uint8_t>(s[cut]) & 0xC0u) == 0x80u) --cut;
+  return s.substr(0, cut);
+}
+
+std::string flattenSnippet(const std::string& who, const std::string& body, size_t maxBytes) {
+  std::string raw;
+  if (!who.empty()) raw = who + ": ";
+  raw += body;
+  for (char& c : raw) {
+    if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+  }
+  return utf8Truncate(raw, maxBytes);
+}
+}  // namespace
+
+VnReaderActivity::VnReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string packPath)
+    : Activity("VnReader", renderer, mappedInput), packPath_(std::move(packPath)) {}
+
+void VnReaderActivity::logf(const char* fmt, ...) {
+  char buf[256];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  LOG_INF("VN1", "%s", buf);
+  if (logBuf_.size() < 4096) {
+    logBuf_ += buf;
+    logBuf_ += '\n';
+  }
+}
+
+void VnReaderActivity::flushLog() {
+  if (logBuf_.empty()) return;
+  auto f = Storage.open(kLogPath, O_WRONLY | O_CREAT | O_APPEND);
+  if (f) {
+    f.write(reinterpret_cast<const uint8_t*>(logBuf_.data()), logBuf_.size());
+    f.close();
+  }
+  logBuf_.clear();
+}
+
+std::string VnReaderActivity::baseStem() const {
+  std::string out = packPath_;
+  auto dot = out.rfind('.');
+  if (dot != std::string::npos) out.resize(dot);
+  return out;
+}
+
+std::string VnReaderActivity::savePath() const { return baseStem() + ".sav"; }
+
+std::string VnReaderActivity::slotPath(int slot) const {
+  return baseStem() + ".s" + std::to_string(slot) + ".sav";
+}
+
+bool VnReaderActivity::readSlotSnippet(int slot, std::string* snippetOut) const {
+  HalFile f;
+  if (!Storage.openFileForRead("VN1", slotPath(slot), f)) return false;
+  uint8_t hdr[kV2HeaderBytes];
+  const size_t n = f.read(hdr, sizeof(hdr));
+  f.close();
+  if (n < 16 || std::memcmp(hdr, kSaveMagic, 4) != 0) return false;
+  const uint32_t ver = readU32(hdr + 4);
+  if (ver == kSaveVersionV1) {
+    if (snippetOut) *snippetOut = "Saved game";
+    return true;
+  }
+  if (ver != kSaveVersionV2 || n < kV2HeaderBytes) return false;
+  if (snippetOut) {
+    size_t len = 0;
+    while (len < kSnippetBytes && hdr[20 + len] != '\0') ++len;
+    snippetOut->assign(reinterpret_cast<const char*>(hdr + 20), len);
+  }
+  return true;
+}
+
+bool VnReaderActivity::saveToFile(const std::string& path) {
+  if (!vm_ || finished_) return false;
+  HalFile f;
+  if (!Storage.openFileForWrite("VN1", path, f)) return false;
+
+  uint8_t hdr[kV2HeaderBytes];
+  std::memset(hdr, 0, sizeof(hdr));
+  std::memcpy(hdr, kSaveMagic, 4);
+  writeU32(hdr + 4, kSaveVersionV2);
+  writeU32(hdr + 8, ev_.pc);
+  writeU32(hdr + 12, static_cast<uint32_t>(vm_->frame()));
+  writeU32(hdr + 16, static_cast<uint32_t>(page_));
+  const std::string snip = flattenSnippet(speaker_, text_, kSnippetBytes - 1);
+  if (!snip.empty()) std::memcpy(hdr + 20, snip.data(), snip.size());
+  f.write(hdr, sizeof(hdr));
+
+  const auto& vars = vm_->vars();
+  uint8_t cnt[4];
+  writeU32(cnt, static_cast<uint32_t>(vars.size()));
+  f.write(cnt, 4);
+  for (int32_t v : vars) {
+    writeU32(cnt, static_cast<uint32_t>(v));
+    f.write(cnt, 4);
+  }
+
+  const auto& stk = vm_->callStack();
+  writeU32(cnt, static_cast<uint32_t>(stk.size()));
+  f.write(cnt, 4);
+  for (uint32_t s : stk) {
+    writeU32(cnt, s);
+    f.write(cnt, 4);
+  }
+  f.close();
+  return true;
+}
+
+bool VnReaderActivity::loadFromFile(const std::string& path, bool preservePage) {
+  if (!vm_) return false;
+  HalFile f;
+  if (!Storage.openFileForRead("VN1", path, f)) return false;
+
+  uint8_t baseHdr[20];
+  if (f.read(baseHdr, 16) != 16 || std::memcmp(baseHdr, kSaveMagic, 4) != 0) {
+    f.close();
+    return false;
+  }
+  const uint32_t ver = readU32(baseHdr + 4);
+  if (ver != kSaveVersionV1 && ver != kSaveVersionV2) {
+    f.close();
+    return false;
+  }
+  uint32_t savedPage = 0;
+  if (ver == kSaveVersionV2) {
+    uint8_t rest[4 + kSnippetBytes];
+    if (f.read(rest, sizeof(rest)) != sizeof(rest)) {
+      f.close();
+      return false;
+    }
+    savedPage = readU32(rest);
+  }
+
+  const uint32_t pc = readU32(baseHdr + 8);
+  const int32_t frame = static_cast<int32_t>(readU32(baseHdr + 12));
+
+  uint8_t cnt[4];
+  if (f.read(cnt, 4) != 4) {
+    f.close();
+    return false;
+  }
+  const uint32_t varCount = readU32(cnt);
+  if (varCount > 4096) {
+    f.close();
+    return false;
+  }
+  std::vector<int32_t> vars(varCount, 0);
+  for (uint32_t i = 0; i < varCount; ++i) {
+    if (f.read(cnt, 4) != 4) {
+      f.close();
+      return false;
+    }
+    vars[i] = static_cast<int32_t>(readU32(cnt));
+  }
+
+  if (f.read(cnt, 4) != 4) {
+    f.close();
+    return false;
+  }
+  const uint32_t stkCount = readU32(cnt);
+  if (stkCount > 256) {
+    f.close();
+    return false;
+  }
+  std::vector<uint32_t> stk(stkCount, 0);
+  for (uint32_t i = 0; i < stkCount; ++i) {
+    if (f.read(cnt, 4) != 4) {
+      f.close();
+      return false;
+    }
+    stk[i] = readU32(cnt);
+  }
+  f.close();
+
+  vm_->setVars(vars);
+  vm_->setCallStack(stk);
+  vm_->setFrame(frame);
+  vm_->setPc(pc);
+  finished_ = false;
+  lastHistoryPc_ = 0xFFFFFFFFu;
+  advanceVm(!preservePage);
+  if (preservePage && !lines_.empty()) {
+    const size_t totalPages = (lines_.size() + linesPerPage_ - 1) / linesPerPage_;
+    page_ = std::min<size_t>(savedPage, totalPages ? totalPages - 1 : 0);
+  }
+  return true;
+}
+
+void VnReaderActivity::resetStory() {
+  if (!pack_ || !vm_) return;
+  Storage.remove(savePath().c_str());
+  vm_->setPc(0);
+  vm_->setFrame(-1);
+  vm_->setCallStack({});
+  vm_->setVars(std::vector<int32_t>(vm_->vars().size(), 0));
+  loadedAsset_ = -1;
+  paintedAsset_ = -2;
+  finished_ = false;
+  hideUi_ = false;
+  mode_ = UiMode::kStory;
+  history_.clear();
+  lastHistoryPc_ = 0xFFFFFFFFu;
+  toast_.clear();
+  errMsg_.clear();
+  advanceVm(true);
+  requestUpdate(true);
+}
+
+void VnReaderActivity::onEnter() {
+  Activity::onEnter();
+  prevOrientation_ = renderer.getOrientation();
+  inputReadyAt_ = millis() + 250;
+
+  src_ = std::make_unique<vnp::HalSource>();
+  pack_ = std::make_unique<vnp::Pack>();
+
+  std::string err;
+  if (!src_->open(packPath_, "VN1") || !pack_->open(*src_, &err)) {
+    errMsg_ = err.empty() ? "Failed to open .vnpack v1" : err;
+    logf("open error: %s", errMsg_.c_str());
+    flushLog();
+    requestUpdate(true);
+    return;
+  }
+
+  if (pack_->screenW() > pack_->screenH()) {
+    renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  } else {
+    renderer.setOrientation(GfxRenderer::Portrait);
+  }
+
+  vm_ = std::make_unique<vnp::VM>(*pack_);
+  uint32_t maxVar = 0;
+  for (const auto& insn : pack_->code()) {
+    switch (insn.op) {
+      case vnp::kSet:
+      case vnp::kAdd:
+      case vnp::kJz:
+      case vnp::kJnz:
+      case vnp::kJeq:
+      case vnp::kJne:
+      case vnp::kJlt:
+      case vnp::kJge:
+      case vnp::kJgt:
+      case vnp::kJle:
+        maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(insn.a) + 1);
+        break;
+      default:
+        break;
+    }
+  }
+  for (const auto& ch : pack_->choices()) {
+    if (ch.op != vnp::kCondNone) {
+      maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(ch.varId) + 1);
+    }
+  }
+  vm_->setVarCount(std::max<size_t>(maxVar, 16));
+
+  if (!loadFromFile(savePath(), true)) {
+    advanceVm(true);
+  }
+  requestUpdate(true);
+}
+
+void VnReaderActivity::onExit() {
+  saveToFile(savePath());
+  flushLog();
+  renderer.setOrientation(prevOrientation_);
+  renderer.clearScreen();
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  Activity::onExit();
+}
+
+void VnReaderActivity::advanceVm(bool resetPage) {
+  if (!vm_) return;
+  std::string err;
+  ev_ = vm_->step(&err);
+  if (!err.empty()) {
+    errMsg_ = err;
+    logf("vm error: %s", err.c_str());
+    flushLog();
+    return;
+  }
+
+  if (ev_.frame >= 0) {
+    loadedAsset_ = ev_.frame;
+  }
+  if (ev_.kind == vnp::Event::kEnd) {
+    finished_ = true;
+    speaker_.clear();
+    text_ = "Story complete.";
+    lines_.clear();
+    page_ = 0;
+    layoutPages();
+    return;
+  }
+
+  if (ev_.kind == vnp::Event::kMenu) {
+    speaker_.clear();
+    text_ = pack_->str(ev_.prompt);
+  } else {
+    speaker_ = pack_->str(ev_.who);
+    text_ = pack_->str(ev_.text);
+  }
+
+  if (ev_.pc != lastHistoryPc_ && !text_.empty()) {
+    lastHistoryPc_ = ev_.pc;
+    std::string entry = speaker_.empty() ? text_ : (speaker_ + ": " + text_);
+    for (char& c : entry) {
+      if (c == '\r') c = ' ';
+    }
+    if (!history_.empty()) history_ += "\n\n";
+    history_ += entry;
+    if (history_.size() > kMaxHistoryBytes) {
+      size_t cut = history_.size() - 3500;
+      const size_t nl = history_.find('\n', cut);
+      history_.erase(0, nl != std::string::npos ? nl + 1 : cut);
+    }
+  }
+
+  menuIndex_ = 0;
+  if (resetPage) page_ = 0;
+  layoutPages();
+  saveToFile(savePath());
+}
+
+void VnReaderActivity::wrapTextLines(const std::string& srcText, int fontId, int maxW,
+                                     std::vector<std::string>& outLines) const {
+  outLines.clear();
+  if (srcText.empty()) return;
+  renderer.ensureSdCardFontReady(fontId, srcText.c_str());
+
+  size_t pos = 0;
+  const size_t n = srcText.size();
+  while (pos < n) {
+    size_t nl = srcText.find('\n', pos);
+    size_t paraEnd = (nl == std::string::npos) ? n : nl;
+    if (paraEnd == pos) {
+      outLines.push_back("");
+      pos = paraEnd + 1;
+      continue;
+    }
+
+    std::string cur;
+    size_t i = pos;
+    while (i < paraEnd) {
+      while (i < paraEnd && srcText[i] == ' ') ++i;
+      if (i >= paraEnd) break;
+      size_t wEnd = srcText.find(' ', i);
+      if (wEnd == std::string::npos || wEnd > paraEnd) wEnd = paraEnd;
+      std::string word = srcText.substr(i, wEnd - i);
+      std::string cand = cur.empty() ? word : (cur + " " + word);
+
+      if (renderer.getTextWidth(fontId, cand.c_str()) <= maxW) {
+        cur = std::move(cand);
+        i = wEnd;
+      } else if (!cur.empty()) {
+        outLines.push_back(std::move(cur));
+        cur.clear();
+      } else {
+        size_t cut = 1;
+        while (cut < word.size()) {
+          size_t next = cut + 1;
+          while (next < word.size() && (static_cast<uint8_t>(word[next]) & 0xC0u) == 0x80u) ++next;
+          std::string slice = word.substr(0, next);
+          if (renderer.getTextWidth(fontId, slice.c_str()) > maxW) break;
+          cut = next;
+        }
+        outLines.push_back(word.substr(0, cut));
+        i += cut;
+      }
+    }
+    if (!cur.empty()) outLines.push_back(std::move(cur));
+    pos = (nl == std::string::npos) ? n : (nl + 1);
+  }
+}
+
+void VnReaderActivity::layoutPages() {
+  lines_.clear();
+  if (!pack_ || text_.empty()) return;
+
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int bottomReserve = isLandscape ? 6 : kHintBarH;
+  const int bandH = pack_->bandH() ? pack_->bandH() : 156;
+  const int bandY = pack_->bandH() ? pack_->bandY() : (H - bandH);
+  const int fontId = SETTINGS.getReaderFontId();
+  const int lineH = std::max(14, renderer.getLineHeight(fontId) + 2);
+  const int marginX = 24;
+  const int maxW = std::max(80, W - marginX - rightMargin);
+
+  const int speakerH = speaker_.empty() ? 0 : (lineH + 4);
+  const int textTop = bandY + 8 + speakerH;
+  const int contentBottom = std::min(bandY + bandH, H - bottomReserve) - 4;
+  linesPerPage_ = static_cast<size_t>(std::max(1, (contentBottom - textTop) / lineH));
+
+  wrapTextLines(text_, fontId, maxW, lines_);
+}
+
+void VnReaderActivity::chooseItem(int visibleIdx) {
+  if (!vm_ || ev_.kind != vnp::Event::kMenu) return;
+  vm_->choose(visibleIdx, ev_);
+  advanceVm(true);
+  requestUpdate(true);
+}
+
+void VnReaderActivity::openMainMenu() {
+  mode_ = UiMode::kMenu;
+  returnMode_ = UiMode::kStory;
+  overlayCursor_ = 0;
+  overlayItems_ = {"Resume Story", "Save / Load Slots", "Dialogue Backlog",
+                   "Font & Display", "Restart Story", "Exit Story"};
+  overlaySelectable_.assign(overlayItems_.size(), true);
+}
+
+void VnReaderActivity::openSlotMenu(UiMode returnTo) {
+  returnMode_ = returnTo;
+  mode_ = UiMode::kSlotMenu;
+  overlayCursor_ = 0;
+  overlayItems_.clear();
+  overlaySelectable_.clear();
+
+  for (int slot = 1; slot <= kSlotCount; ++slot) {
+    std::string snip;
+    if (readSlotSnippet(slot, &snip)) {
+      overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (" + utf8Truncate(snip, 26) + ")");
+    } else {
+      overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (empty)");
+    }
+    overlaySelectable_.push_back(true);
+  }
+  for (int slot = 1; slot <= kSlotCount; ++slot) {
+    std::string snip;
+    const bool has = readSlotSnippet(slot, &snip);
+    overlayItems_.push_back(std::string(has ? "Load Slot " : "[x] Load Slot ") + std::to_string(slot) + " (" +
+                            (has ? utf8Truncate(snip, 26) : "empty") + ")");
+    overlaySelectable_.push_back(has);
+  }
+}
+
+void VnReaderActivity::openFontMenu(UiMode returnTo) {
+  returnMode_ = returnTo;
+  mode_ = UiMode::kFontMenu;
+  overlayItems_.clear();
+  overlaySelectable_.clear();
+
+  std::string fam = "Lexend Deca";
+  if (SETTINGS.sdFontFamilyName[0] != '\0') {
+    fam = std::string("SD: ") + SETTINGS.sdFontFamilyName;
+  } else if (SETTINGS.fontFamily == CrossPointSettings::BITTER) {
+    fam = "Bitter";
+  }
+  overlayItems_.push_back("Font: " + fam);
+  overlaySelectable_.push_back(true);
+
+  char szBuf[32];
+  std::snprintf(szBuf, sizeof(szBuf), "Size: %u pt", static_cast<unsigned>(SETTINGS.readerFontPointSize));
+  overlayItems_.push_back(szBuf);
+  overlaySelectable_.push_back(true);
+
+  overlayItems_.push_back(std::string("Grayscale CGs: ") + (grayEnabled_ ? "On" : "Off"));
+  overlaySelectable_.push_back(true);
+
+  if (overlayCursor_ >= static_cast<int>(overlayItems_.size())) overlayCursor_ = 0;
+}
+
+void VnReaderActivity::openBacklog(UiMode returnTo) {
+  returnMode_ = returnTo;
+  mode_ = UiMode::kBacklog;
+
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int bottomReserve = isLandscape ? 6 : kHintBarH;
+  const int fontId = SETTINGS.getReaderFontId();
+  const int lineH = std::max(14, renderer.getLineHeight(fontId) + 2);
+  const int headerH = 44;
+  const int maxW = std::max(80, W - 28 - rightMargin);
+  backlogPerPage_ = static_cast<size_t>(std::max(1, (H - bottomReserve - headerH - 8) / lineH));
+
+  if (history_.empty()) {
+    backlogLines_ = {"(No dialogue history yet.)"};
+  } else {
+    wrapTextLines(history_, fontId, maxW, backlogLines_);
+    if (backlogLines_.empty()) backlogLines_ = {"(No dialogue history yet.)"};
+  }
+  const size_t totalPages = (backlogLines_.size() + backlogPerPage_ - 1) / backlogPerPage_;
+  backlogPage_ = totalPages ? (totalPages - 1) : 0;
+}
+
+void VnReaderActivity::closeOverlayToStory() {
+  mode_ = UiMode::kStory;
+  paintedAsset_ = -2;
+  requestUpdate(true);
+}
+
+void VnReaderActivity::loop() {
+  if (millis() < inputReadyAt_) return;
+
+  if (!errMsg_.empty()) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      finish();
+    }
+    return;
+  }
+
+  using B = MappedInputManager::Button;
+
+  // ---- Dialogue Backlog ---------------------------------------------------
+  if (mode_ == UiMode::kBacklog) {
+    const size_t totalPages =
+        backlogLines_.empty() ? 1 : (backlogLines_.size() + backlogPerPage_ - 1) / backlogPerPage_;
+    if (mappedInput.wasReleased(B::Back)) {
+      if (returnMode_ == UiMode::kMenu) {
+        openMainMenu();
+        requestUpdate(true);
+      } else {
+        closeOverlayToStory();
+      }
+      return;
+    }
+    if (mappedInput.wasReleased(B::Confirm)) {
+      closeOverlayToStory();
+      return;
+    }
+    if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack) ||
+        mappedInput.wasReleased(B::Left)) {
+      if (backlogPage_ > 0) {
+        --backlogPage_;
+        requestUpdate(true);
+      }
+      return;
+    }
+    if (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward) ||
+        mappedInput.wasReleased(B::Right)) {
+      if (backlogPage_ + 1 < totalPages) {
+        ++backlogPage_;
+        requestUpdate(true);
+      }
+      return;
+    }
+    return;
+  }
+
+  // ---- Modal list overlays (Menu, Slots, Font) ----------------------------
+  if (mode_ != UiMode::kStory) {
+    const int n = static_cast<int>(overlayItems_.size());
+    if (mappedInput.wasReleased(B::Back)) {
+      if (mode_ == UiMode::kMenu || returnMode_ == UiMode::kStory) {
+        closeOverlayToStory();
+      } else {
+        openMainMenu();
+        requestUpdate(true);
+      }
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Left) ||
+                  mappedInput.wasReleased(B::PageBack))) {
+      for (int s = 0; s < n; ++s) {
+        overlayCursor_ = (overlayCursor_ - 1 + n) % n;
+        if (overlaySelectable_[static_cast<size_t>(overlayCursor_)]) break;
+      }
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
+                  mappedInput.wasReleased(B::PageForward))) {
+      for (int s = 0; s < n; ++s) {
+        overlayCursor_ = (overlayCursor_ + 1) % n;
+        if (overlaySelectable_[static_cast<size_t>(overlayCursor_)]) break;
+      }
+      requestUpdate(true);
+      return;
+    }
+    if (mappedInput.wasReleased(B::Confirm) && n > 0) {
+      if (!overlaySelectable_[static_cast<size_t>(overlayCursor_)]) return;
+
+      if (mode_ == UiMode::kMenu) {
+        switch (overlayCursor_) {
+          case 0:
+            closeOverlayToStory();
+            break;
+          case 1:
+            openSlotMenu(UiMode::kMenu);
+            requestUpdate(true);
+            break;
+          case 2:
+            openBacklog(UiMode::kMenu);
+            requestUpdate(true);
+            break;
+          case 3:
+            overlayCursor_ = 0;
+            openFontMenu(UiMode::kMenu);
+            requestUpdate(true);
+            break;
+          case 4:
+            resetStory();
+            break;
+          default:
+            finish();
+            break;
+        }
+        return;
+      }
+
+      if (mode_ == UiMode::kFontMenu) {
+        if (overlayCursor_ == 0) {
+          SETTINGS.fontFamily = (SETTINGS.fontFamily + 1) % CrossPointSettings::FONT_FAMILY_COUNT;
+          SETTINGS.sdFontFamilyName[0] = '\0';
+          SETTINGS.saveToFile();
+        } else if (overlayCursor_ == 1) {
+          SETTINGS.changeReaderFontSize(true, FontSizeStepMode::Wrap);
+          SETTINGS.saveToFile();
+        } else if (overlayCursor_ == 2) {
+          grayEnabled_ = !grayEnabled_;
+        }
+        layoutPages();
+        if (page_ * linesPerPage_ >= lines_.size() && !lines_.empty()) {
+          page_ = (lines_.size() - 1) / linesPerPage_;
+        }
+        openFontMenu(returnMode_);
+        requestUpdate(true);
+        return;
+      }
+
+      if (mode_ == UiMode::kSlotMenu) {
+        if (overlayCursor_ < kSlotCount) {
+          const int slot = overlayCursor_ + 1;
+          const bool ok = saveToFile(slotPath(slot));
+          toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
+          closeOverlayToStory();
+        } else {
+          const int slot = (overlayCursor_ - kSlotCount) + 1;
+          if (loadFromFile(slotPath(slot), true)) {
+            toast_ = "Loaded Slot " + std::to_string(slot);
+            closeOverlayToStory();
+          } else {
+            toast_ = "Load failed";
+            openSlotMenu(returnMode_);
+            requestUpdate(true);
+          }
+        }
+        return;
+      }
+    }
+    return;
+  }
+
+  // ---- Hide UI (pure full-bleed CG inspection) ----------------------------
+  if (hideUi_) {
+    if (mappedInput.wasReleased(B::Left) || mappedInput.wasReleased(B::Back) ||
+        mappedInput.wasReleased(B::Confirm)) {
+      hideUi_ = false;
+      paintedAsset_ = -2;
+      requestUpdate(true);
+    }
+    return;
+  }
+
+  // ---- Story mode 1-tap 4-front-button shortcuts --------------------------
+  if (mappedInput.wasReleased(B::Back)) {
+    toast_.clear();
+    openMainMenu();
+    requestUpdate(true);
+    return;
+  }
+  if (mappedInput.wasReleased(B::Left)) {
+    toast_.clear();
+    hideUi_ = true;
+    paintedAsset_ = -2;
+    requestUpdate(true);
+    return;
+  }
+  if (mappedInput.wasReleased(B::Right)) {
+    toast_.clear();
+    overlayCursor_ = 0;
+    openFontMenu(UiMode::kStory);
+    requestUpdate(true);
+    return;
+  }
+
+  if (finished_) {
+    if (mappedInput.wasReleased(B::Confirm)) {
+      finish();
+    }
+    return;
+  }
+
+  if (ev_.kind == vnp::Event::kMenu) {
+    const int n = static_cast<int>(ev_.choices.size());
+    if (n > 0) {
+      if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack)) {
+        toast_.clear();
+        menuIndex_ = (menuIndex_ - 1 + n) % n;
+        requestUpdate(true);
+        return;
+      }
+      if (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward)) {
+        toast_.clear();
+        menuIndex_ = (menuIndex_ + 1) % n;
+        requestUpdate(true);
+        return;
+      }
+      if (mappedInput.wasReleased(B::Confirm)) {
+        toast_.clear();
+        chooseItem(menuIndex_);
+        return;
+      }
+    }
+    return;
+  }
+
+  const size_t totalPages = lines_.empty() ? 1 : (lines_.size() + linesPerPage_ - 1) / linesPerPage_;
+  if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack)) {
+    toast_.clear();
+    if (page_ > 0) {
+      --page_;
+      requestUpdate(true);
+    }
+    return;
+  }
+  if (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward) ||
+      mappedInput.wasReleased(B::Confirm)) {
+    toast_.clear();
+    if (page_ + 1 < totalPages) {
+      ++page_;
+      requestUpdate(true);
+    } else {
+      advanceVm(true);
+      requestUpdate(true);
+    }
+  }
+}
+
+void VnReaderActivity::drawButtonBar(const char* back, const char* confirm, const char* prev, const char* next) {
+  const auto labels = mappedInput.mapLabels(back, confirm, prev, next);
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+}
+
+void VnReaderActivity::clearHintStrip(int w, int h) const {
+  if (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise) {
+    renderer.fillRect(w - 48, 0, 48, h, false);
+  } else {
+    renderer.fillRect(0, h - kHintBarH, w, kHintBarH, false);
+  }
+}
+
+void VnReaderActivity::drawStoryBand() {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int bottomReserve = isLandscape ? 6 : kHintBarH;
+  const int bandH = (pack_ && pack_->bandH()) ? pack_->bandH() : 156;
+  const int bandY = (pack_ && pack_->bandH()) ? pack_->bandY() : (H - bandH);
+  const int bandEnd = H;
+
+  renderer.fillRect(0, bandY, W, bandEnd - bandY, false);
+  renderer.fillRect(0, bandY, W, 2, true);
+
+  const int fontId = SETTINGS.getReaderFontId();
+  const int lineH = std::max(14, renderer.getLineHeight(fontId) + 2);
+  const int marginX = 24;
+  const int contentBottom = std::min(bandY + bandH, H - bottomReserve) - 4;
+  int y = bandY + 8;
+
+  if (!speaker_.empty()) {
+    renderer.ensureSdCardFontReady(fontId, speaker_.c_str(), 0x02);
+    renderer.drawText(fontId, marginX, y, speaker_.c_str(), true, EpdFontFamily::BOLD);
+    y += lineH + 4;
+  }
+
+  if (ev_.kind == vnp::Event::kMenu && !ev_.choices.empty()) {
+    if (!text_.empty()) {
+      renderer.ensureSdCardFontReady(fontId, text_.c_str(), 0x02);
+      renderer.drawText(fontId, marginX, y,
+                        renderer.truncatedText(fontId, text_.c_str(), W - marginX - rightMargin).c_str(), true,
+                        EpdFontFamily::BOLD);
+      y += lineH + 4;
+    }
+    const int n = static_cast<int>(ev_.choices.size());
+    const int rowH = std::max(lineH + 6, 26);
+    const int maxRows = std::max(1, (contentBottom - y) / rowH);
+    int startIdx = 0;
+    if (menuIndex_ >= maxRows) {
+      startIdx = std::min(n - maxRows, menuIndex_ - maxRows + 1);
+    }
+    for (int i = 0; i < maxRows && startIdx + i < n; ++i) {
+      const int idx = startIdx + i;
+      const int ry = y + i * rowH;
+      const int rw = W - marginX - rightMargin;
+      const bool sel = (idx == menuIndex_);
+      const char* txt = pack_->str(ev_.choices[static_cast<size_t>(idx)].text);
+      renderer.ensureSdCardFontReady(fontId, txt);
+      if (sel) {
+        renderer.fillRect(marginX, ry, rw, rowH - 4, true);
+        renderer.drawText(fontId, marginX + 10, ry + 3,
+                          renderer.truncatedText(fontId, txt, rw - 20).c_str(), false, EpdFontFamily::BOLD);
+      } else {
+        renderer.drawRect(marginX, ry, rw, rowH - 4, true);
+        renderer.drawText(fontId, marginX + 10, ry + 3,
+                          renderer.truncatedText(fontId, txt, rw - 20).c_str(), true, EpdFontFamily::REGULAR);
+      }
+    }
+    drawButtonBar("Menu", "Select", "Hide UI", "Font");
+  } else {
+    const size_t start = page_ * linesPerPage_;
+    const size_t end = std::min(lines_.size(), start + linesPerPage_);
+    for (size_t i = start; i < end; ++i) {
+      if (!lines_[i].empty()) {
+        renderer.drawText(fontId, marginX, y, lines_[i].c_str(), true, EpdFontFamily::REGULAR);
+      }
+      y += lineH;
+    }
+    if (!toast_.empty()) {
+      const int toastW = std::min(220, W - marginX - rightMargin);
+      const int toastX = W - rightMargin - toastW;
+      const int toastY = bandY + 6;
+      renderer.fillRect(toastX, toastY, toastW, 24, true);
+      renderer.drawText(UI_10_FONT_ID, toastX + 10, toastY + 4, toast_.c_str(), false, EpdFontFamily::BOLD);
+    }
+    drawButtonBar("Menu", finished_ ? "Exit" : "Next", "Hide UI", "Font");
+  }
+}
+
+void VnReaderActivity::paintOverlayList(const char* title, const char* bBack, const char* bConfirm,
+                                        const char* bPrev, const char* bNext) {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int bottomReserve = isLandscape ? 6 : kHintBarH;
+  const int n = static_cast<int>(overlayItems_.size());
+
+  const int rowH = 34;
+  const int headerH = 38;
+  const int maxBoxH = H - bottomReserve - 24;
+  const int maxVisible = std::max(1, (maxBoxH - headerH - 16) / rowH);
+  const int shown = std::min(n, maxVisible);
+  const int boxW = std::min(460, W - 36 - rightMargin);
+  const int boxH = headerH + shown * rowH + 16;
+  const int boxX = std::max(16, (W - rightMargin - boxW) / 2);
+  const int boxY = std::max(12, (H - bottomReserve - boxH) / 2);
+
+  renderer.fillRect(boxX, boxY, boxW, boxH, false);
+  renderer.drawRect(boxX, boxY, boxW, boxH, true);
+  renderer.drawRect(boxX + 1, boxY + 1, boxW - 2, boxH - 2, true);
+  renderer.drawText(UI_12_FONT_ID, boxX + 16, boxY + 8, title, true, EpdFontFamily::BOLD);
+  renderer.fillRect(boxX + 12, boxY + headerH - 2, boxW - 24, 1, true);
+
+  int startIdx = 0;
+  if (overlayCursor_ >= shown) {
+    startIdx = std::min(n - shown, overlayCursor_ - shown + 1);
+  }
+  for (int i = 0; i < shown && startIdx + i < n; ++i) {
+    const int idx = startIdx + i;
+    const int ry = boxY + headerH + 6 + i * rowH;
+    const int rx = boxX + 14;
+    const int rw = boxW - 28;
+    const bool sel = (idx == overlayCursor_);
+    const std::string txt = renderer.truncatedText(UI_10_FONT_ID, overlayItems_[static_cast<size_t>(idx)].c_str(),
+                                                   rw - 20);
+    if (sel) {
+      renderer.fillRect(rx, ry, rw, rowH - 5, true);
+      renderer.drawText(UI_10_FONT_ID, rx + 10, ry + 5, txt.c_str(), false, EpdFontFamily::BOLD);
+    } else {
+      renderer.drawRect(rx, ry, rw, rowH - 5, true);
+      renderer.drawText(UI_10_FONT_ID, rx + 10, ry + 5, txt.c_str(), true, EpdFontFamily::REGULAR);
+    }
+  }
+
+  clearHintStrip(W, H);
+  drawButtonBar(bBack, bConfirm, bPrev, bNext);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void VnReaderActivity::paintBacklog() {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int fontId = SETTINGS.getReaderFontId();
+  const int lineH = std::max(14, renderer.getLineHeight(fontId) + 2);
+  const size_t totalPages =
+      backlogLines_.empty() ? 1 : (backlogLines_.size() + backlogPerPage_ - 1) / backlogPerPage_;
+
+  renderer.clearScreen(0xFF);
+  char hdr[48];
+  std::snprintf(hdr, sizeof(hdr), "Dialogue Backlog (%u/%u)",
+                static_cast<unsigned>(backlogPage_ + 1), static_cast<unsigned>(totalPages));
+  renderer.drawText(UI_12_FONT_ID, 24, 10, hdr, true, EpdFontFamily::BOLD);
+  renderer.fillRect(24, 38, W - 24 - rightMargin, 2, true);
+
+  int y = 46;
+  const size_t start = backlogPage_ * backlogPerPage_;
+  const size_t end = std::min(backlogLines_.size(), start + backlogPerPage_);
+  for (size_t i = start; i < end; ++i) {
+    if (!backlogLines_[i].empty()) {
+      renderer.drawText(fontId, 24, y, backlogLines_[i].c_str(), true, EpdFontFamily::REGULAR);
+    }
+    y += lineH;
+  }
+
+  clearHintStrip(W, H);
+  drawButtonBar("Back", "Close", "Prev", "Next");
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void VnReaderActivity::render(RenderLock&&) {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+
+  if (!errMsg_.empty()) {
+    renderer.clearScreen(0xFF);
+    renderer.drawCenteredText(UI_12_FONT_ID, H / 2 - 20, "Error opening VN pack", true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, H / 2 + 8, errMsg_.c_str(), true);
+    drawButtonBar("Back", "Exit", "", "");
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+    return;
+  }
+
+  if (mode_ == UiMode::kMenu) {
+    paintOverlayList("Visual Novel Menu", "Back", "Select", "Up", "Down");
+    return;
+  }
+  if (mode_ == UiMode::kSlotMenu) {
+    paintOverlayList("Save / Load Slots", "Back", "Select", "Up", "Down");
+    return;
+  }
+  if (mode_ == UiMode::kFontMenu) {
+    paintOverlayList("Font & Display", "Back", "Toggle", "Up", "Down");
+    return;
+  }
+  if (mode_ == UiMode::kBacklog) {
+    paintBacklog();
+    return;
+  }
+
+  const int bandH = (pack_ && pack_->bandH()) ? pack_->bandH() : 156;
+  const int bandY = (pack_ && pack_->bandH()) ? pack_->bandY() : (H - bandH);
+  const bool artChanged = (loadedAsset_ != paintedAsset_);
+  const bool hasValidAsset =
+      pack_ && loadedAsset_ >= 0 && loadedAsset_ < static_cast<int>(pack_->assets().size());
+
+  if (artChanged) {
+    renderer.clearScreen(0xFF);
+    if (hasValidAsset) {
+      std::string err;
+      if (!pack_->decodeAssetRows(
+              static_cast<size_t>(loadedAsset_),
+              [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0)) {
+        logf("decode plane 0 err: %s", err.c_str());
+      }
+    }
+  }
+
+  if (!hideUi_) {
+    drawStoryBand();
+  }
+
+  const bool useGray = artChanged && grayEnabled_ && hasValidAsset &&
+                       pack_->assets()[static_cast<size_t>(loadedAsset_)].format == 2;
+  if (useGray) {
+    std::string gerr;
+    if (renderer.supportsAbsoluteGrayscale()) {
+      // Absolute grayscale path (X3 hardware)
+      if (renderer.supportsDirectGrayscale()) {
+        renderer.displayDirectGrayscaleBase(HalDisplay::HALF_REFRESH);
+      } else {
+        renderer.displayAbsoluteGrayscaleBase(HalDisplay::HALF_REFRESH);
+      }
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(
+          static_cast<size_t>(loadedAsset_), 1,
+          [&](int rowY, const uint8_t* row, uint16_t w) {
+            if (hideUi_ || rowY < bandY) renderer.drawImage(row, 0, rowY, w, 1);
+          },
+          &gerr);
+      if (!hideUi_) drawStoryBand();
+      renderer.copyGrayscaleLsbBuffers();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(
+          static_cast<size_t>(loadedAsset_), 2,
+          [&](int rowY, const uint8_t* row, uint16_t w) {
+            if (hideUi_ || rowY < bandY) renderer.drawImage(row, 0, rowY, w, 1);
+          },
+          &gerr);
+      if (!hideUi_) drawStoryBand();
+      renderer.copyGrayscaleMsbBuffers();
+    } else {
+      // Differential grayscale path (X4 hardware & Simulator)
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      renderer.preconditionGrayscale();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(
+          static_cast<size_t>(loadedAsset_),
+          [&](int rowY, const uint8_t* row, uint16_t w) {
+            if (hideUi_ || rowY < bandY) renderer.drawImage(row, 0, rowY, w, 1);
+          },
+          &gerr, 1);
+      renderer.copyGrayscaleLsbBuffers();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(
+          static_cast<size_t>(loadedAsset_),
+          [&](int rowY, const uint8_t* row, uint16_t w) {
+            if (hideUi_ || rowY < bandY) renderer.drawImage(row, 0, rowY, w, 1);
+          },
+          &gerr, 2);
+      renderer.copyGrayscaleMsbBuffers();
+    }
+
+    renderer.displayGrayBuffer();
+    renderer.setRenderMode(GfxRenderer::BW);
+
+    // Restore Plane 0 + dialogue UI into the BW framebuffer so subsequent
+    // FAST_REFRESH dialogue steps or modal overlays preserve crisp art.
+    renderer.clearScreen(0xFF);
+    pack_->decodeAssetRows(
+        static_cast<size_t>(loadedAsset_),
+        [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr, 0);
+    if (!hideUi_) drawStoryBand();
+    renderer.cleanupGrayscaleWithFrameBuffer();
+  } else {
+    renderer.displayBuffer(artChanged ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  }
+
+  paintedAsset_ = loadedAsset_;
+}

@@ -5,6 +5,8 @@
 #include <I18n.h>
 #include <Memory.h>
 
+#include <cstring>
+
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "Epub.h"
@@ -13,6 +15,8 @@
 #include "Txt.h"
 #include "TxtReaderActivity.h"
 #include "Xtc.h"
+#include "VnReaderActivity.h"
+#include "VnReader2Activity.h"
 #include "XtcReaderActivity.h"
 #include "activities/util/BmpViewerActivity.h"
 #include "activities/util/FullScreenMessageActivity.h"
@@ -200,7 +204,25 @@ void ReaderActivity::onEnter() {
   }
 
   currentBookPath = initialBookPath;
-  if (isXtcFile(initialBookPath)) {
+  if (FsHelpers::checkFileExtension(std::string_view{initialBookPath}, ".vnpack")) {
+    // Dispatch .vnpack by header version: v1 = Ren'Py image engine, v2 = ChoiceScript.
+    uint16_t vnVersion = 2;
+    HalFile f;
+    if (Storage.openFileForRead("VN", initialBookPath, f)) {
+      uint8_t hdr[6] = {};
+      if (f.read(hdr, sizeof(hdr)) == sizeof(hdr) && std::memcmp(hdr, "VNPK", 4) == 0) {
+        vnVersion = static_cast<uint16_t>(hdr[4]) | (static_cast<uint16_t>(hdr[5]) << 8);
+      }
+      f.close();
+    }
+    if (vnVersion == 1) {
+      activityManager.replaceActivity(
+          std::make_unique<VnReaderActivity>(renderer, mappedInput, initialBookPath));
+    } else {
+      activityManager.replaceActivity(
+          std::make_unique<VnReader2Activity>(renderer, mappedInput, initialBookPath));
+    }
+  } else if (isXtcFile(initialBookPath)) {
     auto xtc = loadXtc(initialBookPath);
     if (!xtc) {
       onGoBack();
