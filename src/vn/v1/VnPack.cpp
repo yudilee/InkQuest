@@ -134,7 +134,7 @@ bool Pack::open(Source& src, std::string* err) {
     c.varId = rd16(raw + 4);
     c.op = raw[6];
     c.val = static_cast<int16_t>(rd16(raw + 8));
-    c.target = rd32(raw + 12);
+    c.target = rd32(raw + 10);
     choices_.push_back(c);
   }
 
