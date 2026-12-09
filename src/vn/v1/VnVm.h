@@ -51,7 +51,11 @@ class VM {
  private:
   int32_t var(uint16_t id) const { return id < vars_.size() ? vars_[id] : 0; }
   void setVar(uint16_t id, int32_t v) {
-    if (id < vars_.size()) vars_[id] = v;
+    if (id >= vars_.size()) {
+      if (id >= 4096u) return;
+      vars_.resize(static_cast<size_t>(id) + 1, 0);
+    }
+    vars_[id] = v;
   }
   static int32_t s16(uint32_t v) {
     return v >= 0x8000u ? static_cast<int32_t>(v) - 0x10000 : static_cast<int32_t>(v);

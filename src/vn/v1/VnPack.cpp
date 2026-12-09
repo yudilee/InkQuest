@@ -305,66 +305,12 @@ bool Pack::open(Source& src, std::string* err) {
   assetCount_ = assetCount;
   insnCacheStart_ = 0xFFFFFFFFu;
   insnCacheCount_ = 0;
+  cachedAssetIdx_ = -1;
+  maxVarCount_ = 16;
 
-  uint32_t maxVar = 0;
-  {
-    uint8_t buf[252];  // 36 * kInsnSize (7B)
-    uint32_t i = 0;
-    while (i < codeCount_) {
-      const uint32_t chunk = std::min<uint32_t>(36u, codeCount_ - i);
-      if (!src.readAt(static_cast<uint64_t>(codeOff_) + uint64_t(i) * kInsnSize, buf, chunk * kInsnSize)) {
-        return fail("cannot read script");
-      }
-      for (uint32_t j = 0; j < chunk; ++j) {
-        const uint8_t* raw = buf + j * kInsnSize;
-        const uint8_t op = raw[0];
-        const uint16_t a = rd16(raw + 1);
-        switch (op) {
-          case kSet:
-          case kAdd:
-          case kJz:
-          case kJnz:
-          case kJeq:
-          case kJne:
-          case kJlt:
-          case kJge:
-          case kJgt:
-          case kJle:
-            maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(a) + 1);
-            break;
-          default:
-            break;
-        }
-      }
-      i += chunk;
-    }
-  }
-  {
-    uint8_t buf[256];  // 16 * kChoiceEntry (16B)
-    uint32_t i = 0;
-    while (i < choiceCount_) {
-      const uint32_t chunk = std::min<uint32_t>(16u, choiceCount_ - i);
-      if (!src.readAt(static_cast<uint64_t>(choiceOff_) + uint64_t(i) * kChoiceEntry, buf,
-                      chunk * kChoiceEntry)) {
-        return fail("cannot read choices");
-      }
-      for (uint32_t j = 0; j < chunk; ++j) {
-        const uint8_t* raw = buf + j * kChoiceEntry;
-        const uint16_t varId = rd16(raw + 4);
-        const uint8_t op = raw[6];
-        if (op != kCondNone && varId != 0xFFFFu) {
-          maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(varId) + 1);
-        }
-      }
-      i += chunk;
-    }
-  }
-  maxVarCount_ = std::min<uint32_t>(4096u, std::max<uint32_t>(16u, maxVar));
-
-  for (uint32_t i = 0; i < assetCount_; ++i) {
-    Asset a{};
-    if (!readAsset(i, a)) return fail("asset " + std::to_string(i) + " invalid or out of bounds");
-  }
+  // Separate low-offset index reads (strings, script, choices, asset table)
+  // from high-offset frame/meta reads so two SD file handles never backward-seek.
+  src.setDataSplit(static_cast<uint64_t>(assetOff_) + static_cast<uint64_t>(assetCount_) * kAssetEntry);
 
   title_.clear();
   titleAsset_ = -1;
@@ -430,6 +376,10 @@ bool Pack::readChoice(uint32_t index, Choice& out) const {
 
 bool Pack::readAsset(size_t index, Asset& out) const {
   if (!src_ || index >= assetCount_) return false;
+  if (static_cast<int32_t>(index) == cachedAssetIdx_) {
+    out = cachedAsset_;
+    return true;
+  }
   uint8_t raw[kAssetEntry];
   if (!src_->readAt(static_cast<uint64_t>(assetOff_) + uint64_t(index) * kAssetEntry, raw, kAssetEntry)) {
     return false;
@@ -443,7 +393,10 @@ bool Pack::readAsset(size_t index, Asset& out) const {
   out.len = rd32(raw + 14);
   out.maskOff = rd32(raw + 18);
   out.maskLen = rd32(raw + 22);
-  return static_cast<uint64_t>(out.off) + out.len <= fileSize_;
+  if (static_cast<uint64_t>(out.off) + out.len > fileSize_) return false;
+  cachedAssetIdx_ = static_cast<int32_t>(index);
+  cachedAsset_ = out;
+  return true;
 }
 
 bool Pack::decodeAssetRows(size_t index, const RowCallback& onRow, std::string* err, int plane) const {
@@ -508,7 +461,7 @@ bool Pack::decodeAssetRows(size_t index, const RowCallback& onRow, std::string* 
     }
   }
 
-  uint8_t chunk[256];
+  uint8_t chunk[1024];
   uint32_t readPos = 0, chunkPos = 0, chunkAvail = 0;
   auto getByte = [&](uint8_t& out) -> bool {
     if (chunkPos >= chunkAvail) {
@@ -622,7 +575,7 @@ bool Pack::decodeAssetRowsAbsolute(size_t index, int planeAbs, const RowCallback
     uint32_t readPos = 0;
     uint32_t chunkPos = 0;
     uint32_t chunkAvail = 0;
-    uint8_t chunk[128]{};
+    uint8_t chunk[512]{};
     uint8_t runLeft = 0;
     bool runRepeat = false;
     uint8_t runByte = 0;
@@ -693,6 +646,80 @@ bool Pack::decodeAssetRowsAbsolute(size_t index, int planeAbs, const RowCallback
                       : static_cast<uint8_t>(rowBw[i] | (rowMsb[i] & ~rowLsb[i]));
     }
     if (onRow) onRow(y, outRow, a.w);
+  }
+  return true;
+}
+
+bool Pack::readPlane0Blob(size_t index, std::vector<uint8_t>& out, size_t maxBytes) const {
+  out.clear();
+  Asset a{};
+  if (!readAsset(index, a)) return false;
+  if (a.format != 2 || a.maskOff == 0 || a.maskOff > maxBytes || a.maskOff >= a.len) return false;
+  out.resize(a.maskOff);
+  if (!src_->readAt(a.off, out.data(), a.maskOff)) {
+    out.clear();
+    return false;
+  }
+  return true;
+}
+
+bool Pack::decodePackBitsRows(const uint8_t* src, size_t srcLen, uint16_t w, uint16_t h,
+                              const RowCallback& onRow, std::string* err) const {
+  if (!src || srcLen == 0) {
+    if (err) *err = "empty PackBits buffer";
+    return false;
+  }
+  const size_t rowBytes = static_cast<size_t>((w + 7) / 8);
+  if (rowBytes == 0 || rowBytes > 256 || h == 0) {
+    if (err) *err = "invalid asset geometry";
+    return false;
+  }
+  const size_t need = rowBytes * h;
+  uint8_t rowBuf[256];
+  size_t srcPos = 0, o = 0, rowFill = 0;
+  int curY = 0;
+  auto pushBytes = [&](const uint8_t* data, size_t n, uint8_t fillVal, bool isRepeat) {
+    size_t done = 0;
+    while (done < n) {
+      const size_t take = std::min(n - done, rowBytes - rowFill);
+      if (isRepeat) std::memset(rowBuf + rowFill, fillVal, take);
+      else std::memcpy(rowBuf + rowFill, data + done, take);
+      rowFill += take;
+      done += take;
+      if (rowFill == rowBytes) {
+        if (onRow) onRow(curY, rowBuf, w);
+        ++curY;
+        rowFill = 0;
+      }
+    }
+  };
+  while (o < need) {
+    if (srcPos >= srcLen) {
+      if (err) *err = "PackBits buffer ends early";
+      return false;
+    }
+    const uint8_t ctrl = src[srcPos++];
+    if (ctrl < 128) {
+      const size_t count = static_cast<size_t>(ctrl) + 1;
+      if (srcPos + count > srcLen) {
+        if (err) *err = "PackBits literal truncated";
+        return false;
+      }
+      const size_t wanted = std::min(count, need - o);
+      pushBytes(src + srcPos, wanted, 0, false);
+      srcPos += count;
+      o += wanted;
+    } else if (ctrl > 128) {
+      const size_t count = 257 - static_cast<size_t>(ctrl);
+      if (srcPos >= srcLen) {
+        if (err) *err = "PackBits repeat byte missing";
+        return false;
+      }
+      const uint8_t v = src[srcPos++];
+      const size_t wanted = std::min(count, need - o);
+      pushBytes(nullptr, wanted, v, true);
+      o += wanted;
+    }
   }
   return true;
 }

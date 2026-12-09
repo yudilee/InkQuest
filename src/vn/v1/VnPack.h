@@ -51,6 +51,7 @@ class Source {
   virtual ~Source() = default;
   virtual uint64_t size() const = 0;
   virtual bool readAt(uint64_t off, void* dst, uint32_t len) = 0;
+  virtual void setDataSplit(uint64_t /*splitOff*/) {}
 };
 
 class Pack {
@@ -89,6 +90,9 @@ class Pack {
   // Streams X3 absolute grayscale LSB (planeAbs=1) or MSB (planeAbs=2) rows.
   bool decodeAssetRowsAbsolute(size_t index, int planeAbs, const RowCallback& onRow,
                                std::string* err) const;
+  bool readPlane0Blob(size_t index, std::vector<uint8_t>& out, size_t maxBytes = 49152) const;
+  bool decodePackBitsRows(const uint8_t* src, size_t srcLen, uint16_t w, uint16_t h,
+                          const RowCallback& onRow, std::string* err) const;
 
   size_t lastTailExcess() const { return tailExcess_; }
   static uint64_t fnv1a(const uint8_t* data, size_t len);
@@ -105,6 +109,8 @@ class Pack {
   mutable uint32_t insnCacheStart_ = 0xFFFFFFFFu;
   mutable uint32_t insnCacheCount_ = 0;
   mutable uint8_t insnCache_[252]{};
+  mutable int32_t cachedAssetIdx_ = -1;
+  mutable Asset cachedAsset_{};
   uint16_t screenW_ = 0, screenH_ = 0, bandY_ = 0, bandH_ = 0;
   std::string title_;
   int32_t titleAsset_ = -1;

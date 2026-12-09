@@ -296,6 +296,7 @@ void VnReaderActivity::onEnter() {
   pack_ = std::make_unique<vnp::Pack>();
 
   std::string err;
+  const unsigned long openT0 = millis();
   if (!src_->open(packPath_, "VN1") || !pack_->open(*src_, &err)) {
     errMsg_ = err.empty() ? "Failed to open .vnpack v1" : err;
     logf("open error: %s", errMsg_.c_str());
@@ -303,6 +304,8 @@ void VnReaderActivity::onEnter() {
     requestUpdate(true);
     return;
   }
+  logf("opened %s in %lu ms (assets=%u title=%d)", packPath_.c_str(), millis() - openT0,
+       static_cast<unsigned>(pack_->assetCount()), static_cast<int>(pack_->titleAsset()));
 
   if (pack_->screenW() > pack_->screenH()) {
     renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
@@ -1066,14 +1069,23 @@ void VnReaderActivity::paintStartMenu() {
     return;
   }
 
+  const bool useGray = grayEnabled_ && titleAsset.format == 2;
+  std::vector<uint8_t> p0Cache;
+  bool haveP0 = false;
+  if (useGray && !renderer.supportsAbsoluteGrayscale()) {
+    haveP0 = pack_->readPlane0Blob(static_cast<size_t>(titleIdx), p0Cache, 49152);
+  }
+
   renderer.clearScreen(0xFF);
   std::string err;
-  pack_->decodeAssetRows(
-      static_cast<size_t>(titleIdx),
-      [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0);
+  auto drawTitleRow = [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); };
+  if (haveP0) {
+    pack_->decodePackBitsRows(p0Cache.data(), p0Cache.size(), titleAsset.w, titleAsset.h, drawTitleRow, &err);
+  } else {
+    pack_->decodeAssetRows(static_cast<size_t>(titleIdx), drawTitleRow, &err, 0);
+  }
   drawMenuCard();
 
-  const bool useGray = grayEnabled_ && titleAsset.format == 2;
   if (useGray) {
     std::string gerr;
     if (renderer.supportsAbsoluteGrayscale()) {
@@ -1126,9 +1138,11 @@ void VnReaderActivity::paintStartMenu() {
     renderer.setRenderMode(GfxRenderer::BW);
 
     renderer.clearScreen(0xFF);
-    pack_->decodeAssetRows(
-        static_cast<size_t>(titleIdx),
-        [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0);
+    if (haveP0) {
+      pack_->decodePackBitsRows(p0Cache.data(), p0Cache.size(), titleAsset.w, titleAsset.h, drawTitleRow, &err);
+    } else {
+      pack_->decodeAssetRows(static_cast<size_t>(titleIdx), drawTitleRow, &err, 0);
+    }
     drawMenuCard();
     renderer.cleanupGrayscaleWithFrameBuffer();
   } else {
@@ -1265,13 +1279,25 @@ void VnReaderActivity::render(RenderLock&&) {
   const bool hasValidAsset =
       pack_ && loadedAsset_ >= 0 && pack_->readAsset(static_cast<size_t>(loadedAsset_), curAsset);
 
+  const bool useGray = artChanged && grayEnabled_ && hasValidAsset && curAsset.format == 2;
+  std::vector<uint8_t> p0Cache;
+  bool haveP0 = false;
+  if (useGray && !renderer.supportsAbsoluteGrayscale()) {
+    haveP0 = pack_->readPlane0Blob(static_cast<size_t>(loadedAsset_), p0Cache, 49152);
+  }
+
+  auto drawStoryRow = [&](int rowY, const uint8_t* row, uint16_t w) {
+    renderer.drawImage(row, 0, rowY, w, 1);
+  };
   if (artChanged) {
     renderer.clearScreen(0xFF);
     if (hasValidAsset) {
       std::string err;
-      if (!pack_->decodeAssetRows(
-              static_cast<size_t>(loadedAsset_),
-              [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0)) {
+      const bool ok = haveP0
+                          ? pack_->decodePackBitsRows(p0Cache.data(), p0Cache.size(), curAsset.w,
+                                                      curAsset.h, drawStoryRow, &err)
+                          : pack_->decodeAssetRows(static_cast<size_t>(loadedAsset_), drawStoryRow, &err, 0);
+      if (!ok) {
         logf("decode plane 0 err: %s", err.c_str());
       }
     }
@@ -1281,7 +1307,6 @@ void VnReaderActivity::render(RenderLock&&) {
     drawStoryBand();
   }
 
-  const bool useGray = artChanged && grayEnabled_ && hasValidAsset && curAsset.format == 2;
   if (useGray) {
     std::string gerr;
     if (renderer.supportsAbsoluteGrayscale()) {
@@ -1344,9 +1369,11 @@ void VnReaderActivity::render(RenderLock&&) {
     // Restore Plane 0 + dialogue UI into the BW framebuffer so subsequent
     // FAST_REFRESH dialogue steps or modal overlays preserve crisp art.
     renderer.clearScreen(0xFF);
-    pack_->decodeAssetRows(
-        static_cast<size_t>(loadedAsset_),
-        [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr, 0);
+    if (haveP0) {
+      pack_->decodePackBitsRows(p0Cache.data(), p0Cache.size(), curAsset.w, curAsset.h, drawStoryRow, &gerr);
+    } else {
+      pack_->decodeAssetRows(static_cast<size_t>(loadedAsset_), drawStoryRow, &gerr, 0);
+    }
     if (!hideUi_) drawStoryBand();
     renderer.cleanupGrayscaleWithFrameBuffer();
   } else {
