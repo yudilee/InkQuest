@@ -98,76 +98,155 @@ bool Pack::open(Source& src, std::string* err) {
   const uint32_t strCount = rd32(countBuf);
   if (4 + static_cast<uint64_t>(strCount) * 8 > strLen) return fail("string table overruns");
 
-  std::vector<uint8_t> strTable(static_cast<size_t>(strCount) * 8);
-  if (strCount &&
-      !src.readAt(strOff + 4, strTable.data(), static_cast<uint32_t>(strTable.size()))) {
-    return fail("cannot read string table");
-  }
-  const uint64_t dataStart = static_cast<uint64_t>(strOff) + 4 + strTable.size();
-  strings_.reserve(strCount);
-  for (uint32_t i = 0; i < strCount; ++i) {
-    const uint32_t off = rd32(&strTable[i * 8]);
-    const uint32_t len = rd32(&strTable[i * 8 + 4]);
-    if (dataStart + off + len > static_cast<uint64_t>(strOff) + strLen) {
-      return fail("string " + std::to_string(i) + " out of bounds");
-    }
-    std::string s(len, '\0');
-    if (len && !src.readAt(dataStart + off, &s[0], len)) return fail("cannot read string data");
-    strings_.push_back(std::move(s));
-  }
+  fileSize_ = fileSize;
+  strOff_ = strOff;
+  strLen_ = strLen;
+  strCount_ = strCount;
+  strDataStart_ = static_cast<uint64_t>(strOff) + 4 + static_cast<uint64_t>(strCount) * 8;
+  codeOff_ = codeOff;
+  codeCount_ = codeLen / kInsnSize;
+  choiceOff_ = choiceOff;
+  choiceCount_ = choiceCount;
+  assetOff_ = assetOff;
+  assetCount_ = assetCount;
+  insnCacheStart_ = 0xFFFFFFFFu;
+  insnCacheCount_ = 0;
 
-  code_.reserve(codeLen / kInsnSize);
-  for (uint32_t i = 0; i < codeLen / kInsnSize; ++i) {
-    uint8_t raw[kInsnSize];
-    if (!src.readAt(codeOff + i * kInsnSize, raw, kInsnSize)) return fail("cannot read script");
-    code_.push_back(Insn{raw[0], rd16(raw + 1), rd32(raw + 3)});
+  uint32_t maxVar = 0;
+  {
+    uint8_t buf[252];  // 36 * kInsnSize (7B)
+    uint32_t i = 0;
+    while (i < codeCount_) {
+      const uint32_t chunk = std::min<uint32_t>(36u, codeCount_ - i);
+      if (!src.readAt(static_cast<uint64_t>(codeOff_) + uint64_t(i) * kInsnSize, buf, chunk * kInsnSize)) {
+        return fail("cannot read script");
+      }
+      for (uint32_t j = 0; j < chunk; ++j) {
+        const uint8_t* raw = buf + j * kInsnSize;
+        const uint8_t op = raw[0];
+        const uint16_t a = rd16(raw + 1);
+        switch (op) {
+          case kSet:
+          case kAdd:
+          case kJz:
+          case kJnz:
+          case kJeq:
+          case kJne:
+          case kJlt:
+          case kJge:
+          case kJgt:
+          case kJle:
+            maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(a) + 1);
+            break;
+          default:
+            break;
+        }
+      }
+      i += chunk;
+    }
   }
-
-  choices_.reserve(choiceCount);
-  for (uint32_t i = 0; i < choiceCount; ++i) {
-    uint8_t raw[kChoiceEntry];
-    if (!src.readAt(choiceOff + i * kChoiceEntry, raw, kChoiceEntry)) {
-      return fail("cannot read choices");
+  {
+    uint8_t buf[256];  // 16 * kChoiceEntry (16B)
+    uint32_t i = 0;
+    while (i < choiceCount_) {
+      const uint32_t chunk = std::min<uint32_t>(16u, choiceCount_ - i);
+      if (!src.readAt(static_cast<uint64_t>(choiceOff_) + uint64_t(i) * kChoiceEntry, buf,
+                      chunk * kChoiceEntry)) {
+        return fail("cannot read choices");
+      }
+      for (uint32_t j = 0; j < chunk; ++j) {
+        const uint8_t* raw = buf + j * kChoiceEntry;
+        const uint16_t varId = rd16(raw + 4);
+        const uint8_t op = raw[6];
+        if (op != kCondNone && varId != 0xFFFFu) {
+          maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(varId) + 1);
+        }
+      }
+      i += chunk;
     }
-    Choice c;
-    c.text = rd32(raw);
-    c.varId = rd16(raw + 4);
-    c.op = raw[6];
-    c.val = static_cast<int16_t>(rd16(raw + 8));
-    c.target = rd32(raw + 10);
-    choices_.push_back(c);
   }
+  maxVarCount_ = std::min<uint32_t>(4096u, std::max<uint32_t>(16u, maxVar));
 
-  assets_.reserve(assetCount);
-  for (uint32_t i = 0; i < assetCount; ++i) {
-    uint8_t raw[kAssetEntry];
-    if (!src.readAt(assetOff + i * kAssetEntry, raw, kAssetEntry)) {
-      return fail("cannot read asset entry");
-    }
-    Asset a;
-    a.nameId = rd32(raw);
-    a.kind = raw[4];
-    a.w = rd16(raw + 5);
-    a.h = rd16(raw + 7);
-    a.format = raw[9];
-    a.off = rd32(raw + 10);
-    a.len = rd32(raw + 14);
-    a.maskOff = rd32(raw + 18);
-    a.maskLen = rd32(raw + 22);
-    if (static_cast<uint64_t>(a.off) + a.len > fileSize) {
-      return fail("asset " + std::to_string(i) + " data out of bounds");
-    }
-    assets_.push_back(a);
+  for (uint32_t i = 0; i < assetCount_; ++i) {
+    Asset a{};
+    if (!readAsset(i, a)) return fail("asset " + std::to_string(i) + " invalid or out of bounds");
   }
   return true;
 }
 
+std::string Pack::readString(uint32_t id) const {
+  if (!src_ || id >= strCount_) return {};
+  uint8_t tab[8];
+  if (!src_->readAt(static_cast<uint64_t>(strOff_) + 4 + static_cast<uint64_t>(id) * 8, tab, sizeof(tab))) {
+    return {};
+  }
+  const uint32_t off = rd32(tab);
+  const uint32_t len = rd32(tab + 4);
+  if (len == 0 || len > 65536u) return {};
+  if (strDataStart_ + off + len > static_cast<uint64_t>(strOff_) + strLen_) return {};
+  std::string s(len, '\0');
+  if (!src_->readAt(strDataStart_ + off, &s[0], len)) return {};
+  return s;
+}
+
+bool Pack::readInsn(uint32_t pc, Insn& out) const {
+  if (!src_ || pc >= codeCount_) return false;
+  if (insnCacheStart_ == 0xFFFFFFFFu || pc < insnCacheStart_ || pc >= insnCacheStart_ + insnCacheCount_) {
+    const uint32_t count = std::min<uint32_t>(36u, codeCount_ - pc);
+    if (!src_->readAt(static_cast<uint64_t>(codeOff_) + uint64_t(pc) * kInsnSize, insnCache_,
+                      count * kInsnSize)) {
+      insnCacheStart_ = 0xFFFFFFFFu;
+      insnCacheCount_ = 0;
+      return false;
+    }
+    insnCacheStart_ = pc;
+    insnCacheCount_ = count;
+  }
+  const uint8_t* raw = insnCache_ + (pc - insnCacheStart_) * kInsnSize;
+  out.op = raw[0];
+  out.a = rd16(raw + 1);
+  out.b = rd32(raw + 3);
+  return true;
+}
+
+bool Pack::readChoice(uint32_t index, Choice& out) const {
+  if (!src_ || index >= choiceCount_) return false;
+  uint8_t raw[kChoiceEntry];
+  if (!src_->readAt(static_cast<uint64_t>(choiceOff_) + uint64_t(index) * kChoiceEntry, raw, kChoiceEntry)) {
+    return false;
+  }
+  out.text = rd32(raw);
+  out.varId = rd16(raw + 4);
+  out.op = raw[6];
+  out.val = static_cast<int16_t>(rd16(raw + 8));
+  out.target = rd32(raw + 10);
+  return true;
+}
+
+bool Pack::readAsset(size_t index, Asset& out) const {
+  if (!src_ || index >= assetCount_) return false;
+  uint8_t raw[kAssetEntry];
+  if (!src_->readAt(static_cast<uint64_t>(assetOff_) + uint64_t(index) * kAssetEntry, raw, kAssetEntry)) {
+    return false;
+  }
+  out.nameId = rd32(raw);
+  out.kind = raw[4];
+  out.w = rd16(raw + 5);
+  out.h = rd16(raw + 7);
+  out.format = raw[9];
+  out.off = rd32(raw + 10);
+  out.len = rd32(raw + 14);
+  out.maskOff = rd32(raw + 18);
+  out.maskLen = rd32(raw + 22);
+  return static_cast<uint64_t>(out.off) + out.len <= fileSize_;
+}
+
 bool Pack::decodeAssetRows(size_t index, const RowCallback& onRow, std::string* err, int plane) const {
-  if (index >= assets_.size()) {
+  Asset a{};
+  if (!readAsset(index, a)) {
     if (err) *err = "asset index out of range";
     return false;
   }
-  const Asset& a = assets_[index];
   const size_t rowBytes = static_cast<size_t>((a.w + 7) / 8);
   if (rowBytes == 0 || rowBytes > 256 || a.h == 0) {
     if (err) *err = "invalid asset geometry";
@@ -312,11 +391,11 @@ bool Pack::decodeAssetRows(size_t index, const RowCallback& onRow, std::string* 
 
 bool Pack::decodeAssetRowsAbsolute(size_t index, int planeAbs, const RowCallback& onRow,
                                    std::string* err) const {
-  if (index >= assets_.size()) {
+  Asset a{};
+  if (!readAsset(index, a)) {
     if (err) *err = "asset index out of range";
     return false;
   }
-  const Asset& a = assets_[index];
   if (a.format != 2 || (planeAbs != 1 && planeAbs != 2)) {
     if (err) *err = "decodeAssetRowsAbsolute requires format 2 and planeAbs 1 or 2";
     return false;
@@ -414,11 +493,11 @@ bool Pack::decodeAssetRowsAbsolute(size_t index, int planeAbs, const RowCallback
 }
 
 bool Pack::decodeAssetInto(size_t index, uint8_t* dst, size_t dstCapacity, std::string* err) const {
-  if (index >= assets_.size()) {
+  Asset a{};
+  if (!readAsset(index, a)) {
     if (err) *err = "asset index out of range";
     return false;
   }
-  const Asset& a = assets_[index];
   const size_t rowBytes = static_cast<size_t>((a.w + 7) / 8);
   if (dstCapacity < rowBytes * a.h) {
     if (err) *err = "destination buffer smaller than the asset";

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "CrossPointState.h"
 #include "Logging.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -78,6 +79,8 @@ void VnReader2Activity::onEnter() {
     paintMessage("Cannot open story", err);
     return;
   }
+  APP_STATE.openEpubPath = path_;
+  APP_STATE.saveToFile();
   savPath_ = path_ + ".sav";
   achPath_ = path_ + ".ach";
   loadAchievements();

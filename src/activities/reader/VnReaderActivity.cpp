@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "CrossPointSettings.h"
+#include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -276,32 +277,11 @@ void VnReaderActivity::onEnter() {
     renderer.setOrientation(GfxRenderer::Portrait);
   }
 
+  APP_STATE.openEpubPath = packPath_;
+  APP_STATE.saveToFile();
+
   vm_ = std::make_unique<vnp::VM>(*pack_);
-  uint32_t maxVar = 0;
-  for (const auto& insn : pack_->code()) {
-    switch (insn.op) {
-      case vnp::kSet:
-      case vnp::kAdd:
-      case vnp::kJz:
-      case vnp::kJnz:
-      case vnp::kJeq:
-      case vnp::kJne:
-      case vnp::kJlt:
-      case vnp::kJge:
-      case vnp::kJgt:
-      case vnp::kJle:
-        maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(insn.a) + 1);
-        break;
-      default:
-        break;
-    }
-  }
-  for (const auto& ch : pack_->choices()) {
-    if (ch.op != vnp::kCondNone) {
-      maxVar = std::max<uint32_t>(maxVar, static_cast<uint32_t>(ch.varId) + 1);
-    }
-  }
-  vm_->setVarCount(std::max<size_t>(maxVar, 16));
+  vm_->setVarCount(pack_->maxVarCount());
 
   if (!loadFromFile(savePath(), true)) {
     advanceVm(true);
@@ -312,9 +292,10 @@ void VnReaderActivity::onEnter() {
 void VnReaderActivity::onExit() {
   saveToFile(savePath());
   flushLog();
+  vm_.reset();
+  pack_.reset();
+  src_.reset();
   renderer.setOrientation(prevOrientation_);
-  renderer.clearScreen();
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   Activity::onExit();
 }
 
@@ -344,10 +325,10 @@ void VnReaderActivity::advanceVm(bool resetPage) {
 
   if (ev_.kind == vnp::Event::kMenu) {
     speaker_.clear();
-    text_ = pack_->str(ev_.prompt);
+    text_ = pack_->readString(ev_.prompt);
   } else {
-    speaker_ = pack_->str(ev_.who);
-    text_ = pack_->str(ev_.text);
+    speaker_ = pack_->readString(ev_.who);
+    text_ = pack_->readString(ev_.text);
   }
 
   if (ev_.pc != lastHistoryPc_ && !text_.empty()) {
@@ -841,7 +822,8 @@ void VnReaderActivity::drawStoryBand() {
       const int ry = y + i * rowH;
       const int rw = W - marginX - rightMargin;
       const bool sel = (idx == menuIndex_);
-      const char* txt = pack_->str(ev_.choices[static_cast<size_t>(idx)].text);
+      const std::string choiceTxt = pack_->readString(ev_.choices[static_cast<size_t>(idx)].text);
+      const char* txt = choiceTxt.c_str();
       renderer.ensureSdCardFontReady(fontId, txt);
       if (sel) {
         renderer.fillRect(marginX, ry, rw, rowH - 4, true);
@@ -990,8 +972,9 @@ void VnReaderActivity::render(RenderLock&&) {
   const int bandH = (pack_ && pack_->bandH()) ? pack_->bandH() : 156;
   const int bandY = (pack_ && pack_->bandH()) ? pack_->bandY() : (H - bandH);
   const bool artChanged = (loadedAsset_ != paintedAsset_);
+  vnp::Asset curAsset{};
   const bool hasValidAsset =
-      pack_ && loadedAsset_ >= 0 && loadedAsset_ < static_cast<int>(pack_->assets().size());
+      pack_ && loadedAsset_ >= 0 && pack_->readAsset(static_cast<size_t>(loadedAsset_), curAsset);
 
   if (artChanged) {
     renderer.clearScreen(0xFF);
@@ -1009,8 +992,7 @@ void VnReaderActivity::render(RenderLock&&) {
     drawStoryBand();
   }
 
-  const bool useGray = artChanged && grayEnabled_ && hasValidAsset &&
-                       pack_->assets()[static_cast<size_t>(loadedAsset_)].format == 2;
+  const bool useGray = artChanged && grayEnabled_ && hasValidAsset && curAsset.format == 2;
   if (useGray) {
     std::string gerr;
     if (renderer.supportsAbsoluteGrayscale()) {

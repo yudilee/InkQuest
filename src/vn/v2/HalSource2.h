@@ -16,6 +16,8 @@ namespace vnp2 {
 
 class HalSource2 final : public Source {
  public:
+  ~HalSource2() override { file_.close(); }
+
   bool open(const std::string& path, const char* module = "VN") {
     if (!Storage.openFileForRead(module, path, file_)) return false;
     size_ = file_.fileSize64();

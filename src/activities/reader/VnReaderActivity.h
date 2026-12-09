@@ -24,6 +24,8 @@ class VnReaderActivity final : public Activity {
   bool skipLoopDelay() override { return false; }
   bool isReaderActivity() const override { return true; }
   bool isBookReaderActivity() const override { return true; }
+  bool canSnapshotForSleepOverlay() const override { return true; }
+  std::string getCurrentBookPath() const override { return packPath_; }
 
  private:
   enum class UiMode : uint8_t { kStory, kMenu, kSlotMenu, kBacklog, kFontMenu };

@@ -28,7 +28,8 @@ class VnReader2Activity final : public Activity {
   void render(RenderLock&&) override;
   bool isReaderActivity() const override { return true; }
   bool isBookReaderActivity() const override { return true; }
-  bool preventAutoSleep() override { return true; }
+  bool canSnapshotForSleepOverlay() const override { return true; }
+  std::string getCurrentBookPath() const override { return path_; }
 
  private:
   enum class UiMode : uint8_t {

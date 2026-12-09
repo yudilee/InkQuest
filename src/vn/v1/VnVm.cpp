@@ -27,13 +27,19 @@ Event VM::step(std::string* err) {
       ev.kind = Event::kEnd;
       return ev;
     }
-    if (pc_ >= pack_.code().size()) {
+    if (pc_ >= pack_.codeCount()) {
       ev.kind = Event::kEnd;
       ev.frame = frame_;
       if (err) *err = "pc out of range";
       return ev;
     }
-    const Insn in = pack_.code()[pc_++];
+    Insn in{};
+    if (!pack_.readInsn(pc_++, in)) {
+      ev.kind = Event::kEnd;
+      ev.frame = frame_;
+      if (err) *err = "cannot read instruction";
+      return ev;
+    }
 
     switch (in.op) {
       case kSay:
@@ -120,9 +126,11 @@ Event VM::step(std::string* err) {
         ev.prompt = in.a;
         ev.frame = frame_;
         ev.pc = pc_ - 1;
-        for (uint32_t i = first; i < first + count && i < pack_.choices().size(); ++i) {
-          const Choice& c = pack_.choices()[i];
-          if (choiceVisible(c)) ev.choices.push_back(MenuChoice{static_cast<int>(i), c.text});
+        for (uint32_t i = first; i < first + count && i < pack_.choiceCount(); ++i) {
+          Choice c{};
+          if (pack_.readChoice(i, c) && choiceVisible(c)) {
+            ev.choices.push_back(MenuChoice{static_cast<int>(i), c.text});
+          }
         }
         return ev;
       }
@@ -147,7 +155,10 @@ Event VM::step(std::string* err) {
 void VM::choose(int visibleIndex, const Event& menu) {
   if (visibleIndex < 0 || visibleIndex >= static_cast<int>(menu.choices.size())) return;
   const int idx = menu.choices[visibleIndex].index;
-  pc_ = pack_.choices()[static_cast<size_t>(idx)].target;
+  Choice c{};
+  if (pack_.readChoice(static_cast<uint32_t>(idx), c)) {
+    pc_ = c.target;
+  }
 }
 
 }  // namespace vnp

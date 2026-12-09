@@ -13,6 +13,7 @@ namespace vnp {
 class HalSource final : public Source {
  public:
   HalSource() = default;
+  ~HalSource() override { file_.close(); }
 
   bool open(const std::string& path, const char* module = "VN") {
     if (!Storage.openFileForRead(module, path, file_)) return false;

@@ -59,13 +59,16 @@ class Pack {
 
   bool open(Source& src, std::string* err);
 
-  const char* str(uint32_t id) const {
-    return id < strings_.size() ? strings_[id].c_str() : "";
-  }
-  size_t stringCount() const { return strings_.size(); }
-  const std::vector<Insn>& code() const { return code_; }
-  const std::vector<Choice>& choices() const { return choices_; }
-  const std::vector<Asset>& assets() const { return assets_; }
+  std::string readString(uint32_t id) const;
+  bool readInsn(uint32_t pc, Insn& out) const;
+  bool readChoice(uint32_t index, Choice& out) const;
+  bool readAsset(size_t index, Asset& out) const;
+
+  size_t stringCount() const { return strCount_; }
+  size_t codeCount() const { return codeCount_; }
+  size_t choiceCount() const { return choiceCount_; }
+  size_t assetCount() const { return assetCount_; }
+  uint32_t maxVarCount() const { return maxVarCount_; }
   uint16_t screenW() const { return screenW_; }
   uint16_t screenH() const { return screenH_; }
   uint16_t bandY() const { return bandY_; }
@@ -84,10 +87,16 @@ class Pack {
 
  private:
   Source* src_ = nullptr;
-  std::vector<std::string> strings_;
-  std::vector<Insn> code_;
-  std::vector<Choice> choices_;
-  std::vector<Asset> assets_;
+  uint64_t fileSize_ = 0;
+  uint32_t strOff_ = 0, strLen_ = 0, strCount_ = 0;
+  uint64_t strDataStart_ = 0;
+  uint32_t codeOff_ = 0, codeCount_ = 0;
+  uint32_t choiceOff_ = 0, choiceCount_ = 0;
+  uint32_t assetOff_ = 0, assetCount_ = 0;
+  uint32_t maxVarCount_ = 16;
+  mutable uint32_t insnCacheStart_ = 0xFFFFFFFFu;
+  mutable uint32_t insnCacheCount_ = 0;
+  mutable uint8_t insnCache_[252]{};
   uint16_t screenW_ = 0, screenH_ = 0, bandY_ = 0, bandH_ = 0;
   mutable size_t tailExcess_ = 0;
 };
