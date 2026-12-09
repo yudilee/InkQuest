@@ -97,6 +97,17 @@ std::string VnReaderActivity::slotPath(int slot) const {
   return baseStem() + ".s" + std::to_string(slot) + ".sav";
 }
 
+bool VnReaderActivity::hasAutoSave() const {
+  HalFile f;
+  if (!Storage.openFileForRead("VN1", savePath(), f)) return false;
+  uint8_t hdr[16];
+  const size_t n = f.read(hdr, sizeof(hdr));
+  f.close();
+  if (n < 16 || std::memcmp(hdr, kSaveMagic, 4) != 0) return false;
+  const uint32_t ver = readU32(hdr + 4);
+  return ver == kSaveVersionV1 || ver == kSaveVersionV2;
+}
+
 bool VnReaderActivity::readSlotSnippet(int slot, std::string* snippetOut) const {
   HalFile f;
   if (!Storage.openFileForRead("VN1", slotPath(slot), f)) return false;
@@ -224,6 +235,7 @@ bool VnReaderActivity::loadFromFile(const std::string& path, bool preservePage) 
   vm_->setCallStack(stk);
   vm_->setFrame(frame);
   vm_->setPc(pc);
+  storyStarted_ = true;
   finished_ = false;
   lastHistoryPc_ = 0xFFFFFFFFu;
   advanceVm(!preservePage);
@@ -243,6 +255,27 @@ void VnReaderActivity::resetStory() {
   vm_->setVars(std::vector<int32_t>(vm_->vars().size(), 0));
   loadedAsset_ = -1;
   paintedAsset_ = -2;
+  storyStarted_ = true;
+  finished_ = false;
+  hideUi_ = false;
+  mode_ = UiMode::kStory;
+  history_.clear();
+  lastHistoryPc_ = 0xFFFFFFFFu;
+  toast_.clear();
+  errMsg_.clear();
+  advanceVm(true);
+  requestUpdate(true);
+}
+
+void VnReaderActivity::jumpToChapter(uint32_t pc) {
+  if (!pack_ || !vm_) return;
+  vm_->setPc(pc);
+  vm_->setFrame(-1);
+  vm_->setCallStack({});
+  vm_->setVars(std::vector<int32_t>(vm_->vars().size(), 0));
+  loadedAsset_ = -1;
+  paintedAsset_ = -2;
+  storyStarted_ = true;
   finished_ = false;
   hideUi_ = false;
   mode_ = UiMode::kStory;
@@ -283,14 +316,14 @@ void VnReaderActivity::onEnter() {
   vm_ = std::make_unique<vnp::VM>(*pack_);
   vm_->setVarCount(pack_->maxVarCount());
 
-  if (!loadFromFile(savePath(), true)) {
-    advanceVm(true);
-  }
+  openStartMenu();
   requestUpdate(true);
 }
 
 void VnReaderActivity::onExit() {
-  saveToFile(savePath());
+  if (storyStarted_) {
+    saveToFile(savePath());
+  }
   flushLog();
   vm_.reset();
   pack_.reset();
@@ -434,13 +467,65 @@ void VnReaderActivity::chooseItem(int visibleIdx) {
   requestUpdate(true);
 }
 
+void VnReaderActivity::openStartMenu() {
+  mode_ = UiMode::kStartMenu;
+  returnMode_ = UiMode::kStartMenu;
+  paintedStartArt_ = false;
+  overlayCursor_ = 0;
+  overlayItems_.clear();
+  overlaySelectable_.clear();
+  overlayActions_.clear();
+
+  if (hasAutoSave()) {
+    overlayItems_.push_back("Continue");
+    overlaySelectable_.push_back(true);
+    overlayActions_.push_back(kActContinue);
+  }
+  overlayItems_.push_back("New Game");
+  overlaySelectable_.push_back(true);
+  overlayActions_.push_back(kActNewGame);
+
+  overlayItems_.push_back("Load Slot");
+  overlaySelectable_.push_back(true);
+  overlayActions_.push_back(kActSlots);
+
+  if (pack_ && !pack_->chapters().empty()) {
+    overlayItems_.push_back("Chapters / Acts");
+    overlaySelectable_.push_back(true);
+    overlayActions_.push_back(kActChapters);
+  }
+  overlayItems_.push_back("Font & Display");
+  overlaySelectable_.push_back(true);
+  overlayActions_.push_back(kActFont);
+
+  overlayItems_.push_back("Exit");
+  overlaySelectable_.push_back(true);
+  overlayActions_.push_back(kActExit);
+}
+
 void VnReaderActivity::openMainMenu() {
   mode_ = UiMode::kMenu;
   returnMode_ = UiMode::kStory;
   overlayCursor_ = 0;
-  overlayItems_ = {"Resume Story", "Save / Load Slots", "Dialogue Backlog",
-                   "Font & Display", "Restart Story", "Exit Story"};
-  overlaySelectable_.assign(overlayItems_.size(), true);
+  overlayItems_.clear();
+  overlaySelectable_.clear();
+  overlayActions_.clear();
+
+  auto push = [&](const char* label, OverlayAction act) {
+    overlayItems_.push_back(label);
+    overlaySelectable_.push_back(true);
+    overlayActions_.push_back(act);
+  };
+  push("Resume Story", kActResume);
+  push("Save / Load Slots", kActSlots);
+  push("Dialogue Backlog", kActBacklog);
+  if (pack_ && !pack_->chapters().empty()) {
+    push("Chapters / Acts", kActChapters);
+  }
+  push("Font & Display", kActFont);
+  push("Restart Story", kActRestart);
+  push("Title Screen", kActTitleScreen);
+  push("Exit Story", kActExit);
 }
 
 void VnReaderActivity::openSlotMenu(UiMode returnTo) {
@@ -449,15 +534,18 @@ void VnReaderActivity::openSlotMenu(UiMode returnTo) {
   overlayCursor_ = 0;
   overlayItems_.clear();
   overlaySelectable_.clear();
+  overlayActions_.clear();
 
-  for (int slot = 1; slot <= kSlotCount; ++slot) {
-    std::string snip;
-    if (readSlotSnippet(slot, &snip)) {
-      overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (" + utf8Truncate(snip, 26) + ")");
-    } else {
-      overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (empty)");
+  if (returnTo != UiMode::kStartMenu) {
+    for (int slot = 1; slot <= kSlotCount; ++slot) {
+      std::string snip;
+      if (readSlotSnippet(slot, &snip)) {
+        overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (" + utf8Truncate(snip, 26) + ")");
+      } else {
+        overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (empty)");
+      }
+      overlaySelectable_.push_back(true);
     }
-    overlaySelectable_.push_back(true);
   }
   for (int slot = 1; slot <= kSlotCount; ++slot) {
     std::string snip;
@@ -465,6 +553,21 @@ void VnReaderActivity::openSlotMenu(UiMode returnTo) {
     overlayItems_.push_back(std::string(has ? "Load Slot " : "[x] Load Slot ") + std::to_string(slot) + " (" +
                             (has ? utf8Truncate(snip, 26) : "empty") + ")");
     overlaySelectable_.push_back(has);
+  }
+}
+
+void VnReaderActivity::openChapterMenu(UiMode returnTo) {
+  returnMode_ = returnTo;
+  mode_ = UiMode::kChapterMenu;
+  overlayCursor_ = 0;
+  overlayItems_.clear();
+  overlaySelectable_.clear();
+  overlayActions_.clear();
+  if (pack_) {
+    for (const auto& ch : pack_->chapters()) {
+      overlayItems_.push_back(ch.name);
+      overlaySelectable_.push_back(true);
+    }
   }
 }
 
@@ -574,11 +677,16 @@ void VnReaderActivity::loop() {
     return;
   }
 
-  // ---- Modal list overlays (Menu, Slots, Font) ----------------------------
+  // ---- Modal list overlays (Start Menu, Menu, Slots, Chapters, Font) -------
   if (mode_ != UiMode::kStory) {
     const int n = static_cast<int>(overlayItems_.size());
     if (mappedInput.wasReleased(B::Back)) {
-      if (mode_ == UiMode::kMenu || returnMode_ == UiMode::kStory) {
+      if (mode_ == UiMode::kStartMenu) {
+        finish();
+      } else if (returnMode_ == UiMode::kStartMenu) {
+        openStartMenu();
+        requestUpdate(true);
+      } else if (mode_ == UiMode::kMenu || returnMode_ == UiMode::kStory) {
         closeOverlayToStory();
       } else {
         openMainMenu();
@@ -607,30 +715,60 @@ void VnReaderActivity::loop() {
     if (mappedInput.wasReleased(B::Confirm) && n > 0) {
       if (!overlaySelectable_[static_cast<size_t>(overlayCursor_)]) return;
 
-      if (mode_ == UiMode::kMenu) {
-        switch (overlayCursor_) {
-          case 0:
+      if (mode_ == UiMode::kStartMenu || mode_ == UiMode::kMenu) {
+        const UiMode curMode = mode_;
+        const uint8_t act = (static_cast<size_t>(overlayCursor_) < overlayActions_.size())
+                                ? overlayActions_[static_cast<size_t>(overlayCursor_)]
+                                : kActExit;
+        switch (act) {
+          case kActContinue:
+            if (loadFromFile(savePath(), true)) {
+              closeOverlayToStory();
+            } else {
+              toast_ = "No save found";
+              openStartMenu();
+              requestUpdate(true);
+            }
+            break;
+          case kActNewGame:
+          case kActRestart:
+            resetStory();
+            break;
+          case kActResume:
             closeOverlayToStory();
             break;
-          case 1:
-            openSlotMenu(UiMode::kMenu);
+          case kActSlots:
+            openSlotMenu(curMode);
             requestUpdate(true);
             break;
-          case 2:
-            openBacklog(UiMode::kMenu);
+          case kActChapters:
+            openChapterMenu(curMode);
             requestUpdate(true);
             break;
-          case 3:
+          case kActBacklog:
+            openBacklog(curMode);
+            requestUpdate(true);
+            break;
+          case kActFont:
             overlayCursor_ = 0;
-            openFontMenu(UiMode::kMenu);
+            openFontMenu(curMode);
             requestUpdate(true);
             break;
-          case 4:
-            resetStory();
+          case kActTitleScreen:
+            saveToFile(savePath());
+            openStartMenu();
+            requestUpdate(true);
             break;
           default:
             finish();
             break;
+        }
+        return;
+      }
+
+      if (mode_ == UiMode::kChapterMenu) {
+        if (pack_ && static_cast<size_t>(overlayCursor_) < pack_->chapters().size()) {
+          jumpToChapter(pack_->chapters()[static_cast<size_t>(overlayCursor_)].pc);
         }
         return;
       }
@@ -656,13 +794,14 @@ void VnReaderActivity::loop() {
       }
 
       if (mode_ == UiMode::kSlotMenu) {
-        if (overlayCursor_ < kSlotCount) {
+        const bool loadOnly = (returnMode_ == UiMode::kStartMenu);
+        if (!loadOnly && overlayCursor_ < kSlotCount) {
           const int slot = overlayCursor_ + 1;
           const bool ok = saveToFile(slotPath(slot));
           toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
           closeOverlayToStory();
         } else {
-          const int slot = (overlayCursor_ - kSlotCount) + 1;
+          const int slot = loadOnly ? (overlayCursor_ + 1) : ((overlayCursor_ - kSlotCount) + 1);
           if (loadFromFile(slotPath(slot), true)) {
             toast_ = "Loaded Slot " + std::to_string(slot);
             closeOverlayToStory();
@@ -856,6 +995,148 @@ void VnReaderActivity::drawStoryBand() {
   }
 }
 
+void VnReaderActivity::paintStartMenu() {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 24;
+  const int bottomReserve = isLandscape ? 6 : kHintBarH;
+  const int n = static_cast<int>(overlayItems_.size());
+
+  const std::string titleStr = (pack_ && !pack_->title().empty()) ? pack_->title() : std::string("Visual Novel");
+  const int titleIdx = pack_ ? pack_->titleAsset() : -1;
+  vnp::Asset titleAsset{};
+  const bool hasTitleArt = pack_ && titleIdx >= 0 && pack_->readAsset(static_cast<size_t>(titleIdx), titleAsset);
+
+  const int rowH = 36;
+  const int headerH = 44;
+  const int maxBoxH = H - bottomReserve - 24;
+  const int maxVisible = std::max(1, (maxBoxH - headerH - 16) / rowH);
+  const int shown = std::min(n, maxVisible);
+  const int boxW = hasTitleArt ? std::min(345, W - 40 - rightMargin) : std::min(440, W - 48 - rightMargin);
+  const int boxH = headerH + shown * rowH + 16;
+  const int boxX = hasTitleArt ? std::max(16, W - rightMargin - boxW - 12)
+                               : std::max(16, (W - rightMargin - boxW) / 2);
+  const int boxY = std::max(12, (H - bottomReserve - boxH) / 2);
+
+  auto drawMenuCard = [&]() {
+    renderer.fillRect(boxX, boxY, boxW, boxH, false);
+    renderer.drawRect(boxX, boxY, boxW, boxH, true);
+    renderer.drawRect(boxX + 1, boxY + 1, boxW - 2, boxH - 2, true);
+    const std::string t = renderer.truncatedText(UI_12_FONT_ID, titleStr.c_str(), boxW - 28, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, boxX + 14, boxY + 10, t.c_str(), true, EpdFontFamily::BOLD);
+    renderer.fillRect(boxX + 12, boxY + headerH - 2, boxW - 24, 1, true);
+
+    int startIdx = 0;
+    if (overlayCursor_ >= shown) {
+      startIdx = std::min(n - shown, overlayCursor_ - shown + 1);
+    }
+    for (int i = 0; i < shown && startIdx + i < n; ++i) {
+      const int idx = startIdx + i;
+      const int ry = boxY + headerH + 6 + i * rowH;
+      const int rx = boxX + 14;
+      const int rw = boxW - 28;
+      const bool sel = (idx == overlayCursor_);
+      const std::string txt =
+          renderer.truncatedText(UI_10_FONT_ID, overlayItems_[static_cast<size_t>(idx)].c_str(), rw - 20);
+      if (sel) {
+        renderer.fillRect(rx, ry, rw, rowH - 6, true);
+        renderer.drawText(UI_10_FONT_ID, rx + 10, ry + 5, txt.c_str(), false, EpdFontFamily::BOLD);
+      } else {
+        renderer.drawRect(rx, ry, rw, rowH - 6, true);
+        renderer.drawText(UI_10_FONT_ID, rx + 10, ry + 5, txt.c_str(), true, EpdFontFamily::REGULAR);
+      }
+    }
+    clearHintStrip(W, H);
+    drawButtonBar("Exit", "Select", "Up", "Down");
+  };
+
+  if (!hasTitleArt) {
+    renderer.clearScreen(0xFF);
+    clearHintStrip(W, H);
+    drawMenuCard();
+    renderer.displayBuffer(paintedStartArt_ ? HalDisplay::FAST_REFRESH : HalDisplay::HALF_REFRESH);
+    paintedStartArt_ = true;
+    return;
+  }
+
+  if (paintedStartArt_) {
+    drawMenuCard();
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
+  }
+
+  renderer.clearScreen(0xFF);
+  std::string err;
+  pack_->decodeAssetRows(
+      static_cast<size_t>(titleIdx),
+      [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0);
+  drawMenuCard();
+
+  const bool useGray = grayEnabled_ && titleAsset.format == 2;
+  if (useGray) {
+    std::string gerr;
+    if (renderer.supportsAbsoluteGrayscale()) {
+      if (renderer.supportsDirectGrayscale()) {
+        renderer.displayDirectGrayscaleBase(HalDisplay::HALF_REFRESH);
+      } else {
+        renderer.displayAbsoluteGrayscaleBase(HalDisplay::HALF_REFRESH);
+      }
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(
+          static_cast<size_t>(titleIdx), 1,
+          [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr);
+      drawMenuCard();
+      renderer.copyGrayscaleLsbBuffers();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(
+          static_cast<size_t>(titleIdx), 2,
+          [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr);
+      drawMenuCard();
+      renderer.copyGrayscaleMsbBuffers();
+    } else {
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      renderer.preconditionGrayscale();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(
+          static_cast<size_t>(titleIdx),
+          [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr, 1);
+      renderer.fillRect(boxX, boxY, boxW, boxH, false);
+      if (isLandscape) renderer.fillRect(W - 48, 0, 48, H, false);
+      else renderer.fillRect(0, H - kHintBarH, W, kHintBarH, false);
+      renderer.copyGrayscaleLsbBuffers();
+
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(
+          static_cast<size_t>(titleIdx),
+          [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); }, &gerr, 2);
+      renderer.fillRect(boxX, boxY, boxW, boxH, false);
+      if (isLandscape) renderer.fillRect(W - 48, 0, 48, H, false);
+      else renderer.fillRect(0, H - kHintBarH, W, kHintBarH, false);
+      renderer.copyGrayscaleMsbBuffers();
+    }
+
+    renderer.displayGrayBuffer();
+    renderer.setRenderMode(GfxRenderer::BW);
+
+    renderer.clearScreen(0xFF);
+    pack_->decodeAssetRows(
+        static_cast<size_t>(titleIdx),
+        [&](int y, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, y, w, 1); }, &err, 0);
+    drawMenuCard();
+    renderer.cleanupGrayscaleWithFrameBuffer();
+  } else {
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  }
+  paintedStartArt_ = true;
+}
+
 void VnReaderActivity::paintOverlayList(const char* title, const char* bBack, const char* bConfirm,
                                         const char* bPrev, const char* bNext) {
   const int W = renderer.getScreenWidth();
@@ -952,12 +1233,20 @@ void VnReaderActivity::render(RenderLock&&) {
     return;
   }
 
+  if (mode_ == UiMode::kStartMenu) {
+    paintStartMenu();
+    return;
+  }
   if (mode_ == UiMode::kMenu) {
     paintOverlayList("Visual Novel Menu", "Back", "Select", "Up", "Down");
     return;
   }
   if (mode_ == UiMode::kSlotMenu) {
     paintOverlayList("Save / Load Slots", "Back", "Select", "Up", "Down");
+    return;
+  }
+  if (mode_ == UiMode::kChapterMenu) {
+    paintOverlayList("Chapters / Acts", "Back", "Jump", "Up", "Down");
     return;
   }
   if (mode_ == UiMode::kFontMenu) {

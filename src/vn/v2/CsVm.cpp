@@ -1111,6 +1111,69 @@ bool Vm::step(bool* done, std::string* err) {
           e.value = toNum(val);
           chart_.push_back(std::move(e));
         } else if (kind == "text") {
+          auto evalInlineText = [&](const std::string& raw) -> std::string {
+            std::string s = raw;
+            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+              s = s.substr(1, s.size() - 2);
+            }
+            std::string out;
+            out.reserve(s.size());
+            size_t p = 0;
+            while (p < s.size()) {
+              if (s[p] == '$' && (s.compare(p, 2, "${") == 0 || s.compare(p, 3, "$!{") == 0 ||
+                                  s.compare(p, 4, "$!!{") == 0)) {
+                size_t brace = s.find('{', p);
+                size_t endb = s.find('}', brace + 1);
+                if (endb != std::string::npos) {
+                  std::string vn = s.substr(brace + 1, endb - brace - 1);
+                  for (char& ch : vn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                  Value v;
+                  std::string rep = rawValueOf(vn, &v) ? jsStr(v) : std::string();
+                  if (s.compare(p, 4, "$!!{") == 0) {
+                    for (char& ch : rep) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                  } else if (s.compare(p, 3, "$!{") == 0 && !rep.empty()) {
+                    rep[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(rep[0])));
+                  }
+                  out += rep;
+                  p = endb + 1;
+                  continue;
+                }
+              }
+              out.push_back(s[p++]);
+            }
+            return out;
+          };
+          if (!rest.empty() && rest[0] == '(') {
+            bool inQ = false;
+            int depth = 0;
+            size_t closePos = std::string::npos;
+            for (size_t q = 0; q < rest.size(); ++q) {
+              const char ch = rest[q];
+              if (ch == '"' && (q == 0 || rest[q - 1] != '\\')) inQ = !inQ;
+              else if (!inQ) {
+                if (ch == '(') ++depth;
+                else if (ch == ')' && --depth == 0) { closePos = q; break; }
+              }
+            }
+            if (closePos != std::string::npos) {
+              std::string exprInner = rest.substr(1, closePos - 1);
+              while (!exprInner.empty() && (exprInner.front() == ' ' || exprInner.front() == '\t')) {
+                exprInner.erase(exprInner.begin());
+              }
+              while (!exprInner.empty() && (exprInner.back() == ' ' || exprInner.back() == '\t')) {
+                exprInner.pop_back();
+              }
+              std::string lbl = rest.substr(closePos + 1);
+              while (!lbl.empty() && (lbl.front() == ' ' || lbl.front() == '\t')) lbl.erase(lbl.begin());
+              ChartEntry e;
+              e.kind = ChartEntry::kText;
+              e.opposed = false;
+              e.label = lbl;
+              e.textValue = evalInlineText(exprInner);
+              chart_.push_back(std::move(e));
+              continue;
+            }
+          }
           const size_t sp2 = rest.find_first_of(" \t");
           const std::string var = sp2 == std::string::npos ? rest : rest.substr(0, sp2);
           Value val;
@@ -1151,9 +1214,18 @@ bool Vm::step(bool* done, std::string* err) {
       break;
     }
     case kImage:
-      if (interactive_ && !silent_) {
-        imageIdx_ = (in.a < pack_.imageCount()) ? static_cast<int32_t>(in.a) : -1;
-        imageAlign_ = static_cast<uint8_t>(in.imm2 & 3u);
+      if (interactive_ && !silent_ && in.a < pack_.imageCount()) {
+        if (statsActive_) {
+          ChartEntry e;
+          e.kind = ChartEntry::kBanner;
+          e.imageIdx = static_cast<int32_t>(in.a);
+          e.align = static_cast<uint8_t>(in.imm2 & 3u);
+          chart_.push_back(std::move(e));
+          chartReady_ = true;
+        } else {
+          imageIdx_ = static_cast<int32_t>(in.a);
+          imageAlign_ = static_cast<uint8_t>(in.imm2 & 3u);
+        }
       }
       break;
     case kUnsupported: {

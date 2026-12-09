@@ -57,6 +57,11 @@ class Pack {
  public:
   using RowCallback = std::function<void(int y, const uint8_t* row, uint16_t w)>;
 
+  struct ChapterEntry {
+    std::string name;
+    uint32_t pc = 0;
+  };
+
   bool open(Source& src, std::string* err);
 
   std::string readString(uint32_t id) const;
@@ -73,6 +78,9 @@ class Pack {
   uint16_t screenH() const { return screenH_; }
   uint16_t bandY() const { return bandY_; }
   uint16_t bandH() const { return bandH_; }
+  const std::string& title() const { return title_; }
+  int32_t titleAsset() const { return titleAsset_; }
+  const std::vector<ChapterEntry>& chapters() const { return chapters_; }
 
   bool decodeAssetInto(size_t index, uint8_t* dst, size_t dstCapacity, std::string* err) const;
   // Streams one plane row-by-row with zero full-frame heap allocation.
@@ -98,6 +106,9 @@ class Pack {
   mutable uint32_t insnCacheCount_ = 0;
   mutable uint8_t insnCache_[252]{};
   uint16_t screenW_ = 0, screenH_ = 0, bandY_ = 0, bandH_ = 0;
+  std::string title_;
+  int32_t titleAsset_ = -1;
+  std::vector<ChapterEntry> chapters_;
   mutable size_t tailExcess_ = 0;
 };
 

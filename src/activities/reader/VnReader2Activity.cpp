@@ -1270,6 +1270,11 @@ int VnReader2Activity::chartHeight() const {
     const auto& e = entries[i];
     if (e.kind == vnp2::Vm::ChartEntry::kPercent || e.kind == vnp2::Vm::ChartEntry::kOpposed) {
       h += statLh + 2 + kBarHeight + 10;
+    } else if (e.kind == vnp2::Vm::ChartEntry::kBanner) {
+      vnp2::ImageEntry img;
+      if (pack_ && e.imageIdx >= 0 && pack_->imageAt(static_cast<uint32_t>(e.imageIdx), &img)) {
+        h += std::min<int>(img.h, 72) + 8;
+      }
     } else {
       auto fmt = [](const vnp2::Vm::ChartEntry& x) {
         return x.label.empty() ? x.textValue : (x.label + ": " + x.textValue);
@@ -1298,7 +1303,8 @@ int VnReader2Activity::pendingImageHeight() const {
   const bool hasStatsOrChoices = !options_.empty() || !vm_->chart().empty();
   const bool showHeader = !(immersiveMode_ && mode_ == UiMode::kStory && !hasStatsOrChoices);
   const int availH = std::max(60, contentBottomY() - contentTopY(showHeader));
-  const int maxImgH = std::max(40, (availH * 55) / 100);
+  const int pct = (mode_ == UiMode::kStats || !vm_->chart().empty()) ? 28 : 55;
+  const int maxImgH = std::max(40, (availH * pct) / 100);
   return std::min<int>(img.h, maxImgH) + 12;
 }
 
@@ -1569,7 +1575,8 @@ void VnReader2Activity::paint(bool full) {
     vnp2::ImageEntry img;
     if (pack_ && pack_->imageAt(static_cast<uint32_t>(vm_->pendingImage()), &img)) {
       const int availH = std::max(60, contentBottomY() - y);
-      const int maxImgH = std::max(40, (availH * 55) / 100);
+      const int pct = (mode_ == UiMode::kStats || hasChart) ? 28 : 55;
+      const int maxImgH = std::max(40, (availH * pct) / 100);
       const int drawW = std::min<int>(img.w, contentW - 4);
       const int drawH = std::min<int>(img.h, maxImgH);
       const uint8_t al = vm_->pendingImageAlign();
@@ -1618,6 +1625,9 @@ void VnReader2Activity::paint(bool full) {
   if (showChart) {
     if (count > 0) y += 6;
     const int chartTop = y;
+    const int choiceReserve =
+        showChoices ? std::min(optionsHeight() + 14, std::max(72, ((maxY - chartTop) * 2) / 5)) : 0;
+    const int chartMaxY = showChoices ? std::max(chartTop + 36, maxY - choiceReserve) : maxY;
     const int halfW = (contentW - kColGap) / 2;
     const int statFont = optionFontId();
     const int statLh = renderer.getLineHeight(statFont) + 3;
@@ -1631,9 +1641,37 @@ void VnReader2Activity::paint(bool full) {
 
     for (size_t i = chartScroll_; i < entries.size(); ++i) {
       const auto& e = entries[i];
+      if (e.kind == vnp2::Vm::ChartEntry::kBanner) {
+        vnp2::ImageEntry img;
+        if (pack_ && e.imageIdx >= 0 && pack_->imageAt(static_cast<uint32_t>(e.imageIdx), &img)) {
+          const int drawW = std::min<int>(img.w, contentW - 4);
+          const int drawH = std::min<int>(img.h, 72);
+          const int needed = drawH + 8;
+          if (i > chartScroll_ && y + needed > chartMaxY) { chartHasMore_ = true; break; }
+          int imgX = mx + (contentW - drawW) / 2;
+          if (e.align == 1) imgX = mx + 2;
+          else if (e.align == 2) imgX = mx + contentW - drawW - 2;
+          const int imgY = y;
+          std::string imgErr;
+          pack_->decodeImageRows(
+              static_cast<uint32_t>(e.imageIdx),
+              [&](int rowY, const uint8_t* row, uint16_t) {
+                if (rowY < 0 || rowY >= drawH) return;
+                for (int px = 0; px < drawW; ++px) {
+                  if ((row[px >> 3] & (0x80u >> (px & 7))) == 0) {
+                    renderer.drawPixel(imgX + px, imgY + rowY, true);
+                  }
+                }
+              },
+              &imgErr);
+          y += drawH + 8;
+          ++renderedEntries;
+        }
+        continue;
+      }
       if (e.kind == vnp2::Vm::ChartEntry::kPercent) {
         const int needed = statLh + 2 + kBarHeight + 10;
-        if (i > chartScroll_ && y + needed > maxY) { chartHasMore_ = true; break; }
+        if (i > chartScroll_ && y + needed > chartMaxY) { chartHasMore_ = true; break; }
         char pct[16] = {0};
         snprintf(pct, sizeof(pct), "%d%%", int(e.value + 0.5));
         const int pctW = renderer.getTextWidth(statFont, pct);
@@ -1649,7 +1687,7 @@ void VnReader2Activity::paint(bool full) {
         ++renderedEntries;
       } else if (e.kind == vnp2::Vm::ChartEntry::kOpposed) {
         const int needed = statLh + 2 + kBarHeight + 10;
-        if (i > chartScroll_ && y + needed > maxY) { chartHasMore_ = true; break; }
+        if (i > chartScroll_ && y + needed > chartMaxY) { chartHasMore_ = true; break; }
         const int rightW = renderer.getTextWidth(statFont, e.right.c_str(), EpdFontFamily::BOLD);
         const std::string leftLbl = renderer.truncatedText(
             statFont, e.left.c_str(), std::max(40, contentW - rightW - 12), EpdFontFamily::BOLD);
@@ -1669,7 +1707,7 @@ void VnReader2Activity::paint(bool full) {
           const int lw = renderer.getTextWidth(statFont, leftTxt.c_str());
           const int rw = renderer.getTextWidth(statFont, rightTxt.c_str());
           if (lw <= halfW && rw <= halfW) {
-            if (i > chartScroll_ && y + statLh > maxY) { chartHasMore_ = true; break; }
+            if (i > chartScroll_ && y + statLh > chartMaxY) { chartHasMore_ = true; break; }
             renderer.drawText(statFont, mx, y, leftTxt.c_str());
             renderer.drawText(statFont, screenW - mx - rw, y, rightTxt.c_str());
             y += statLh + 2;
@@ -1680,7 +1718,7 @@ void VnReader2Activity::paint(bool full) {
         }
         const auto rows = wrapPlain(leftTxt, contentW, statFont);
         const int blockH = int(rows.size()) * statLh + 2;
-        if (i > chartScroll_ && y + blockH > maxY) { chartHasMore_ = true; break; }
+        if (i > chartScroll_ && y + blockH > chartMaxY) { chartHasMore_ = true; break; }
         for (const auto& r : rows) {
           renderer.drawText(statFont, mx, y, r.c_str());
           y += statLh;
@@ -1690,7 +1728,7 @@ void VnReader2Activity::paint(bool full) {
       }
     }
     if (!showChoices && (chartScroll_ > 0 || chartHasMore_)) {
-      drawScrollBar(chartTop, maxY, chartScroll_, renderedEntries, entries.size());
+      drawScrollBar(chartTop, chartMaxY, chartScroll_, renderedEntries, entries.size());
     }
   }
 
@@ -1704,7 +1742,7 @@ void VnReader2Activity::paint(bool full) {
       const int rowH = optLh + 2 * kBoxPadY;
       const int totalRows = int((options_.size() + 1) / 2);
       const int totalGridH = totalRows * rowH + std::max(0, totalRows - 1) * kBoxGap;
-      const int gridMinTop = y + (count > 0 || showChart ? 10 : 0);
+      const int gridMinTop = std::min(y + (count > 0 || showChart ? 10 : 0), std::max(y, maxY - rowH));
       const int gridTop = std::max(gridMinTop, maxY - totalGridH);
       const int maxVisRows = std::max(1, (maxY - gridTop + kBoxGap) / (rowH + kBoxGap));
 
@@ -1720,6 +1758,7 @@ void VnReader2Activity::paint(bool full) {
         const int col = int(i % 2);
         const int bx = mx + col * (colW + kColGap);
         const int by = gridTop + int(row) * (rowH + kBoxGap);
+        if (row > 0 && by + rowH > maxY) break;
         const bool sel = int(i) == choiceIndex_;
         if (sel) renderer.fillRect(bx, by, colW, rowH, true);
         else renderer.drawRect(bx, by, colW, rowH, 1, true);
@@ -1730,13 +1769,17 @@ void VnReader2Activity::paint(bool full) {
       drawScrollBar(gridTop, maxY, startRow, size_t(maxVisRows), size_t(totalRows));
     } else {
       y += (count > 0 || showChart ? 10 : 0);
-      const int listTop = y;
       const int optWidth = contentW - 2 * kBoxPadX;
       if (choiceIndex_ < int(choiceScroll_)) choiceScroll_ = size_t(choiceIndex_);
       auto optBoxH = [&](size_t idx) {
         const int rows = int(wrapPlain(optionDisplayText(idx), optWidth, optFont, EpdFontFamily::BOLD).size());
         return rows * optLh + 2 * kBoxPadY;
       };
+      if (!options_.empty()) {
+        const int selH = optBoxH(size_t(choiceIndex_));
+        if (y + selH > maxY) y = std::max(contentTopY(showHeader), maxY - selH);
+      }
+      const int listTop = y;
       while (int(choiceScroll_) < choiceIndex_) {
         int needed = y;
         for (size_t i = choiceScroll_; i <= size_t(choiceIndex_); ++i) {
@@ -1751,7 +1794,7 @@ void VnReader2Activity::paint(bool full) {
         const auto style = sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
         const auto rows = wrapPlain(optionDisplayText(i), optWidth, optFont, style);
         const int boxH = int(rows.size()) * optLh + 2 * kBoxPadY;
-        if (i > choiceScroll_ && y + boxH > maxY) break;
+        if (visCount > 0 && y + boxH > maxY) break;
         if (sel) renderer.fillRect(mx, y, contentW, boxH, true);
         else renderer.drawRect(mx, y, contentW, boxH, 1, true);
         for (size_t r = 0; r < rows.size(); ++r) {

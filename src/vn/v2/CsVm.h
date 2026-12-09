@@ -90,12 +90,14 @@ class Vm {
   bool submitInput(const std::string& text, std::string* err);
   void cancelInput();
 
-  // *stat_chart: a screen of bars (percent / opposed_pair / text rows).
+  // *stat_chart: a screen of bars (percent / opposed_pair / text / inline banner rows).
   struct ChartEntry {
-    enum Kind : uint8_t { kPercent, kOpposed, kText } kind = kPercent;
+    enum Kind : uint8_t { kPercent, kOpposed, kText, kBanner } kind = kPercent;
     bool opposed = false;
     std::string label, left, right, textValue;
     double value = 0;  // 0..100 for kPercent / kOpposed
+    int32_t imageIdx = -1;
+    uint8_t align = 0;
   };
   bool hasChart() const { return chartReady_; }
   const std::vector<ChartEntry>& chart() const { return chart_; }

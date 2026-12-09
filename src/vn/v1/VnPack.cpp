@@ -14,6 +14,200 @@ uint32_t rd32(const uint8_t* p) {
          (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
 }
 
+size_t skipWs(const std::string& s, size_t pos) {
+  while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) ++pos;
+  return pos;
+}
+
+bool parseJsonString(const std::string& s, size_t& pos, std::string& out) {
+  out.clear();
+  pos = skipWs(s, pos);
+  if (pos >= s.size() || s[pos] != '"') return false;
+  ++pos;
+  while (pos < s.size()) {
+    const char c = s[pos++];
+    if (c == '"') return true;
+    if (c == '\\' && pos < s.size()) {
+      const char esc = s[pos++];
+      switch (esc) {
+        case '"': out.push_back('"'); break;
+        case '\\': out.push_back('\\'); break;
+        case '/': out.push_back('/'); break;
+        case 'b': out.push_back('\b'); break;
+        case 'f': out.push_back('\f'); break;
+        case 'n': out.push_back('\n'); break;
+        case 'r': out.push_back('\r'); break;
+        case 't': out.push_back('\t'); break;
+        case 'u': {
+          if (pos + 4 <= s.size()) {
+            uint32_t cp = 0;
+            bool ok = true;
+            for (int k = 0; k < 4; ++k) {
+              const char hc = s[pos + k];
+              cp <<= 4;
+              if (hc >= '0' && hc <= '9') cp |= static_cast<uint32_t>(hc - '0');
+              else if (hc >= 'a' && hc <= 'f') cp |= static_cast<uint32_t>(hc - 'a' + 10);
+              else if (hc >= 'A' && hc <= 'F') cp |= static_cast<uint32_t>(hc - 'A' + 10);
+              else { ok = false; break; }
+            }
+            if (ok) {
+              pos += 4;
+              if (cp < 0x80u) {
+                out.push_back(static_cast<char>(cp));
+              } else if (cp < 0x800u) {
+                out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+                out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+              } else {
+                out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+                out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+              }
+              break;
+            }
+          }
+          out.push_back('u');
+          break;
+        }
+        default: out.push_back(esc); break;
+      }
+      continue;
+    }
+    out.push_back(c);
+  }
+  return false;
+}
+
+bool parseJsonInt(const std::string& s, size_t& pos, int64_t& out) {
+  pos = skipWs(s, pos);
+  if (pos >= s.size()) return false;
+  bool neg = false;
+  if (s[pos] == '-') {
+    neg = true;
+    ++pos;
+  }
+  if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+  int64_t v = 0;
+  while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') {
+    v = v * 10 + (s[pos] - '0');
+    ++pos;
+  }
+  out = neg ? -v : v;
+  return true;
+}
+
+void skipJsonValue(const std::string& s, size_t& pos) {
+  pos = skipWs(s, pos);
+  if (pos >= s.size()) return;
+  const char c = s[pos];
+  if (c == '"') {
+    std::string dummy;
+    parseJsonString(s, pos, dummy);
+    return;
+  }
+  if (c == '{' || c == '[') {
+    const char open = c;
+    const char close = (c == '{') ? '}' : ']';
+    int depth = 0;
+    bool inStr = false;
+    while (pos < s.size()) {
+      const char ch = s[pos++];
+      if (inStr) {
+        if (ch == '\\' && pos < s.size()) {
+          ++pos;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+      } else {
+        if (ch == '"') inStr = true;
+        else if (ch == open) ++depth;
+        else if (ch == close && --depth == 0) break;
+      }
+    }
+    return;
+  }
+  while (pos < s.size() && s[pos] != ',' && s[pos] != '}' && s[pos] != ']') ++pos;
+}
+
+void parseMetaHeader(const std::string& json, uint32_t assetCount, uint32_t codeCount,
+                     std::string& titleOut, int32_t& titleAssetOut,
+                     std::vector<Pack::ChapterEntry>& chaptersOut) {
+  titleOut.clear();
+  titleAssetOut = -1;
+  chaptersOut.clear();
+
+  size_t pos = skipWs(json, 0);
+  if (pos >= json.size() || json[pos] != '{') return;
+  ++pos;
+  while (pos < json.size()) {
+    pos = skipWs(json, pos);
+    if (pos >= json.size() || json[pos] == '}') break;
+    if (json[pos] == ',') {
+      ++pos;
+      continue;
+    }
+    std::string key;
+    if (!parseJsonString(json, pos, key)) break;
+    pos = skipWs(json, pos);
+    if (pos >= json.size() || json[pos] != ':') break;
+    ++pos;
+    pos = skipWs(json, pos);
+
+    if (key == "title") {
+      parseJsonString(json, pos, titleOut);
+    } else if (key == "title_frame") {
+      int64_t val = -1;
+      if (parseJsonInt(json, pos, val) && val >= 0 && static_cast<uint64_t>(val) < assetCount) {
+        titleAssetOut = static_cast<int32_t>(val);
+      }
+    } else if (key == "chapters" && pos < json.size() && json[pos] == '[') {
+      ++pos;
+      while (pos < json.size()) {
+        pos = skipWs(json, pos);
+        if (pos >= json.size() || json[pos] == ']') {
+          if (pos < json.size()) ++pos;
+          break;
+        }
+        if (json[pos] == ',') {
+          ++pos;
+          continue;
+        }
+        if (json[pos] != '{') {
+          skipJsonValue(json, pos);
+          continue;
+        }
+        ++pos;
+        std::string chName;
+        int64_t chPc = -1;
+        while (pos < json.size()) {
+          pos = skipWs(json, pos);
+          if (pos >= json.size() || json[pos] == '}') {
+            if (pos < json.size()) ++pos;
+            break;
+          }
+          if (json[pos] == ',') {
+            ++pos;
+            continue;
+          }
+          std::string ck;
+          if (!parseJsonString(json, pos, ck)) break;
+          pos = skipWs(json, pos);
+          if (pos >= json.size() || json[pos] != ':') break;
+          ++pos;
+          if (ck == "name") parseJsonString(json, pos, chName);
+          else if (ck == "pc") parseJsonInt(json, pos, chPc);
+          else skipJsonValue(json, pos);
+        }
+        if (!chName.empty() && chPc >= 0 && static_cast<uint64_t>(chPc) < codeCount &&
+            chaptersOut.size() < 32) {
+          chaptersOut.push_back(Pack::ChapterEntry{std::move(chName), static_cast<uint32_t>(chPc)});
+        }
+      }
+    } else {
+      skipJsonValue(json, pos);
+    }
+  }
+}
+
 }  // namespace
 
 uint64_t Pack::fnv1a(const uint8_t* data, size_t len) {
@@ -170,6 +364,17 @@ bool Pack::open(Source& src, std::string* err) {
   for (uint32_t i = 0; i < assetCount_; ++i) {
     Asset a{};
     if (!readAsset(i, a)) return fail("asset " + std::to_string(i) + " invalid or out of bounds");
+  }
+
+  title_.clear();
+  titleAsset_ = -1;
+  chapters_.clear();
+  if (metaLen > 0) {
+    const uint32_t cap = std::min<uint32_t>(metaLen, 4096u);
+    std::string metaHead(cap, '\0');
+    if (src.readAt(metaOff, &metaHead[0], cap)) {
+      parseMetaHeader(metaHead, assetCount_, codeCount_, title_, titleAsset_, chapters_);
+    }
   }
   return true;
 }

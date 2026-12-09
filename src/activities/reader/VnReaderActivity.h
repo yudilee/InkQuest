@@ -28,7 +28,19 @@ class VnReaderActivity final : public Activity {
   std::string getCurrentBookPath() const override { return packPath_; }
 
  private:
-  enum class UiMode : uint8_t { kStory, kMenu, kSlotMenu, kBacklog, kFontMenu };
+  enum class UiMode : uint8_t { kStartMenu, kStory, kMenu, kSlotMenu, kBacklog, kFontMenu, kChapterMenu };
+  enum OverlayAction : uint8_t {
+    kActContinue = 0,
+    kActNewGame,
+    kActSlots,
+    kActChapters,
+    kActBacklog,
+    kActFont,
+    kActRestart,
+    kActTitleScreen,
+    kActExit,
+    kActResume,
+  };
 
   std::string packPath_;
   std::unique_ptr<vnp::HalSource> src_;
@@ -48,12 +60,15 @@ class VnReaderActivity final : public Activity {
   bool finished_ = false;
   bool hideUi_ = false;
   bool grayEnabled_ = true;
+  bool storyStarted_ = false;
+  bool paintedStartArt_ = false;
 
-  UiMode mode_ = UiMode::kStory;
+  UiMode mode_ = UiMode::kStartMenu;
   UiMode returnMode_ = UiMode::kStory;
   int overlayCursor_ = 0;
   std::vector<std::string> overlayItems_;
   std::vector<bool> overlaySelectable_;
+  std::vector<uint8_t> overlayActions_;
 
   std::string history_;
   uint32_t lastHistoryPc_ = 0xFFFFFFFFu;
@@ -72,23 +87,28 @@ class VnReaderActivity final : public Activity {
   std::string savePath() const;
   std::string slotPath(int slot) const;
   bool readSlotSnippet(int slot, std::string* snippetOut) const;
+  bool hasAutoSave() const;
   bool saveToFile(const std::string& path);
   bool loadFromFile(const std::string& path, bool preservePage = true);
   void resetStory();
+  void jumpToChapter(uint32_t pc);
   void advanceVm(bool resetPage = true);
   void wrapTextLines(const std::string& srcText, int fontId, int maxW, std::vector<std::string>& out) const;
   void layoutPages();
   void chooseItem(int visibleIdx);
 
+  void openStartMenu();
   void openMainMenu();
   void openSlotMenu(UiMode returnTo);
   void openFontMenu(UiMode returnTo);
   void openBacklog(UiMode returnTo);
+  void openChapterMenu(UiMode returnTo);
   void closeOverlayToStory();
 
   void drawButtonBar(const char* back, const char* confirm, const char* prev, const char* next);
   void clearHintStrip(int w, int h) const;
   void drawStoryBand();
+  void paintStartMenu();
   void paintOverlayList(const char* title, const char* bBack, const char* bConfirm,
                         const char* bPrev, const char* bNext);
   void paintBacklog();
