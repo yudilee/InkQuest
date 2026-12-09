@@ -47,6 +47,41 @@ EpdFontFamily::Style styleFromMask(uint8_t mask) {
   }
 }
 
+void fitImageBox(int srcW, int srcH, int maxW, int maxH, int& drawW, int& drawH) {
+  drawW = std::max(1, srcW);
+  drawH = std::max(1, srcH);
+  if (drawW > maxW) {
+    drawH = std::max(1, (drawH * maxW) / drawW);
+    drawW = maxW;
+  }
+  if (drawH > maxH) {
+    drawW = std::max(1, (drawW * maxH) / drawH);
+    drawH = maxH;
+  }
+}
+
+void drawScaledMonoImage(GfxRenderer& renderer, vnp2::Pack2& pack, uint32_t imgIdx,
+                         const vnp2::ImageEntry& img, int imgX, int imgY, int drawW, int drawH) {
+  std::string imgErr;
+  const bool oneToOne = (drawW == int(img.w) && drawH == int(img.h));
+  pack.decodeImageRows(
+      imgIdx,
+      [&](int rowY, const uint8_t* row, uint16_t) {
+        if (rowY < 0 || rowY >= int(img.h)) return;
+        const int dstY = oneToOne ? rowY : (rowY * drawH) / int(img.h);
+        if (dstY < 0 || dstY >= drawH) return;
+        for (int px = 0; px < int(img.w); ++px) {
+          if ((row[px >> 3] & (0x80u >> (px & 7))) == 0) {
+            const int dstX = oneToOne ? px : (px * drawW) / int(img.w);
+            if (dstX >= 0 && dstX < drawW) {
+              renderer.drawPixel(imgX + dstX, imgY + dstY, true);
+            }
+          }
+        }
+      },
+      &imgErr);
+}
+
 std::string prettifyId(const std::string& raw) {
   std::string out;
   out.reserve(raw.size());
@@ -1273,7 +1308,9 @@ int VnReader2Activity::chartHeight() const {
     } else if (e.kind == vnp2::Vm::ChartEntry::kBanner) {
       vnp2::ImageEntry img;
       if (pack_ && e.imageIdx >= 0 && pack_->imageAt(static_cast<uint32_t>(e.imageIdx), &img)) {
-        h += std::min<int>(img.h, 72) + 8;
+        int drawW = 0, drawH = 0;
+        fitImageBox(img.w, img.h, contentW - 4, 72, drawW, drawH);
+        h += drawH + 8;
       }
     } else {
       auto fmt = [](const vnp2::Vm::ChartEntry& x) {
@@ -1305,7 +1342,10 @@ int VnReader2Activity::pendingImageHeight() const {
   const int availH = std::max(60, contentBottomY() - contentTopY(showHeader));
   const int pct = (mode_ == UiMode::kStats || !vm_->chart().empty()) ? 28 : 55;
   const int maxImgH = std::max(40, (availH * pct) / 100);
-  return std::min<int>(img.h, maxImgH) + 12;
+  const int contentW = renderer.getScreenWidth() - 2 * marginX();
+  int drawW = 0, drawH = 0;
+  fitImageBox(img.w, img.h, contentW - 4, maxImgH, drawW, drawH);
+  return drawH + 12;
 }
 
 void VnReader2Activity::layoutText(const std::string& rawText) {
@@ -1577,25 +1617,15 @@ void VnReader2Activity::paint(bool full) {
       const int availH = std::max(60, contentBottomY() - y);
       const int pct = (mode_ == UiMode::kStats || hasChart) ? 28 : 55;
       const int maxImgH = std::max(40, (availH * pct) / 100);
-      const int drawW = std::min<int>(img.w, contentW - 4);
-      const int drawH = std::min<int>(img.h, maxImgH);
+      int drawW = 0, drawH = 0;
+      fitImageBox(img.w, img.h, contentW - 4, maxImgH, drawW, drawH);
       const uint8_t al = vm_->pendingImageAlign();
       int imgX = mx + (contentW - drawW) / 2;
       if (al == 1) imgX = mx + 2;
       else if (al == 2) imgX = mx + contentW - drawW - 2;
       const int imgY = y + 2;
-      std::string imgErr;
-      pack_->decodeImageRows(
-          static_cast<uint32_t>(vm_->pendingImage()),
-          [&](int rowY, const uint8_t* row, uint16_t) {
-            if (rowY < 0 || rowY >= drawH) return;
-            for (int px = 0; px < drawW; ++px) {
-              if ((row[px >> 3] & (0x80u >> (px & 7))) == 0) {
-                renderer.drawPixel(imgX + px, imgY + rowY, true);
-              }
-            }
-          },
-          &imgErr);
+      drawScaledMonoImage(renderer, *pack_, static_cast<uint32_t>(vm_->pendingImage()),
+                          img, imgX, imgY, drawW, drawH);
       renderer.drawRect(imgX - 1, imgY - 1, drawW + 2, drawH + 2, true);
       y += drawH + 12;
     }
@@ -1644,26 +1674,16 @@ void VnReader2Activity::paint(bool full) {
       if (e.kind == vnp2::Vm::ChartEntry::kBanner) {
         vnp2::ImageEntry img;
         if (pack_ && e.imageIdx >= 0 && pack_->imageAt(static_cast<uint32_t>(e.imageIdx), &img)) {
-          const int drawW = std::min<int>(img.w, contentW - 4);
-          const int drawH = std::min<int>(img.h, 72);
+          int drawW = 0, drawH = 0;
+          fitImageBox(img.w, img.h, contentW - 4, 72, drawW, drawH);
           const int needed = drawH + 8;
           if (i > chartScroll_ && y + needed > chartMaxY) { chartHasMore_ = true; break; }
           int imgX = mx + (contentW - drawW) / 2;
           if (e.align == 1) imgX = mx + 2;
           else if (e.align == 2) imgX = mx + contentW - drawW - 2;
           const int imgY = y;
-          std::string imgErr;
-          pack_->decodeImageRows(
-              static_cast<uint32_t>(e.imageIdx),
-              [&](int rowY, const uint8_t* row, uint16_t) {
-                if (rowY < 0 || rowY >= drawH) return;
-                for (int px = 0; px < drawW; ++px) {
-                  if ((row[px >> 3] & (0x80u >> (px & 7))) == 0) {
-                    renderer.drawPixel(imgX + px, imgY + rowY, true);
-                  }
-                }
-              },
-              &imgErr);
+          drawScaledMonoImage(renderer, *pack_, static_cast<uint32_t>(e.imageIdx),
+                              img, imgX, imgY, drawW, drawH);
           y += drawH + 8;
           ++renderedEntries;
         }
