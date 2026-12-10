@@ -237,50 +237,88 @@ void FishPetActivity::loop() {
 
 void FishPetActivity::drawFish(int cx, int cy, int dir, int frame) const {
   if (pet_.stage == 0) {
-    // Egg resting on sand
+    // Egg resting in a pebble nest
     const int ex = kTankX + kTankW / 2;
     const int ey = kTankY + kTankH - 42 + ((frame & 1) ? -1 : 0);
+    renderer.fillRoundedRect(ex - 26, ey + 14, 18, 10, 5, Color::Black);
+    renderer.fillRoundedRect(ex + 8, ey + 14, 18, 10, 5, Color::Black);
     renderer.fillRoundedRect(ex - 16, ey - 22, 32, 44, 16, Color::Black);
     renderer.fillRoundedRect(ex - 13, ey - 19, 26, 38, 13, Color::White);
-    renderer.fillRect(ex - 5, ey - 6, 4, 4, true);
-    renderer.fillRect(ex + 3, ey + 4, 5, 5, true);
+    renderer.fillRoundedRect(ex - 7, ey - 8, 6, 6, 3, Color::Black);
+    renderer.fillRoundedRect(ex + 2, ey + 2, 7, 7, 3, Color::Black);
+    renderer.fillRoundedRect(ex - 4, ey + 10, 4, 4, 2, Color::Black);
     return;
   }
 
   const int scale = (pet_.stage == 1) ? 1 : (pet_.stage == 2 ? 2 : 3);
-  const int bodyW = 24 + scale * 12;
-  const int bodyH = 14 + scale * 7;
+  const int bodyW = 26 + scale * 13;
+  const int bodyH = 16 + scale * 8;
   const int bx = cx - bodyW / 2;
   const int by = cy - bodyH / 2;
-  const int tailWag = (frame & 1) ? 4 : -4;
+  const int tailWag = (frame & 1) ? 5 : -5;
 
-  // Body
+  // Tail fin (fanned rays from tail root)
+  const int tailRootX = (dir > 0) ? (bx + 2) : (bx + bodyW - 2);
+  const int tailTipX = (dir > 0) ? (bx - 16 - scale * 5) : (bx + bodyW + 16 + scale * 5);
+  const int spread = bodyH / 2 + scale * 3;
+  if (pet_.stage == 4) {
+    // Crown Betta: wide flowing veil rays
+    for (int r = -3; r <= 3; ++r) {
+      renderer.drawLine(tailRootX, cy, tailTipX - dir * (std::abs(r) * 2), cy + r * (spread / 3) + tailWag, 3, true);
+    }
+    // Tall dorsal & ventral betta fins
+    for (int f = -2; f <= 2; ++f) {
+      renderer.drawLine(cx + f * 5, by + 2, cx - dir * 8 + f * 6, by - 14, 2, true);
+      renderer.drawLine(cx + f * 4, by + bodyH - 2, cx - dir * 6 + f * 5, by + bodyH + 12, 2, true);
+    }
+  } else {
+    // Forked / fan tail
+    renderer.drawLine(tailRootX, cy, tailTipX, cy - spread + tailWag, 3, true);
+    renderer.drawLine(tailRootX, cy, tailTipX + dir * 4, cy + tailWag / 2, 3, true);
+    renderer.drawLine(tailRootX, cy, tailTipX, cy + spread + tailWag, 3, true);
+    renderer.drawLine(tailTipX, cy - spread + tailWag, tailTipX + dir * 4, cy + tailWag / 2, 2, true);
+    renderer.drawLine(tailTipX, cy + spread + tailWag, tailTipX + dir * 4, cy + tailWag / 2, 2, true);
+  }
+
+  // Dorsal & ventral fins
+  if (pet_.stage != 4) {
+    renderer.drawLine(cx - dir * 2, by + 2, cx - dir * (10 + scale * 2), by - 7 - scale, 2, true);
+    renderer.drawLine(cx - dir * (10 + scale * 2), by - 7 - scale, cx - dir * (14 + scale * 2), by + 2, 2, true);
+    renderer.drawLine(cx - dir * 4, by + bodyH - 2, cx - dir * 10, by + bodyH + 6, 2, true);
+  }
+
+  // Streamlined body
   renderer.fillRoundedRect(bx, by, bodyW, bodyH, bodyH / 2, Color::Black);
   if (pet_.stage == 3) {
-    // Royal Koi white belly + spots
-    renderer.fillRoundedRect(bx + 4, by + 3, bodyW - 8, bodyH - 6, (bodyH - 6) / 2, Color::White);
-    renderer.fillRect(cx - 8, by + 4, 10, 8, true);
-    renderer.fillRect(cx + 4, by + bodyH - 12, 8, 7, true);
+    // Royal Koi: crisp white body with classic black koi spots + barbels
+    renderer.fillRoundedRect(bx + 2, by + 2, bodyW - 4, bodyH - 4, (bodyH - 4) / 2, Color::White);
+    renderer.fillRoundedRect(cx - 12, by + 3, 14, 10, 5, Color::Black);
+    renderer.fillRoundedRect(cx + 5, by + bodyH - 13, 12, 9, 4, Color::Black);
+    renderer.fillRoundedRect(cx - 2, by + bodyH / 2 - 4, 8, 8, 4, Color::Black);
+    // Whiskers
+    const int mouthX = (dir > 0) ? (bx + bodyW) : bx;
+    renderer.drawLine(mouthX, cy + 3, mouthX + dir * 7, cy + 8, 1, true);
+    renderer.drawLine(mouthX, cy + 4, mouthX + dir * 5, cy + 11, 1, true);
+  } else {
+    // Subtle belly highlight + pectoral fin
+    renderer.fillRoundedRect(bx + 6, by + bodyH - 8, bodyW - 14, 5, 2, Color::White);
   }
 
-  // Tail fin
-  const int tx = (dir > 0) ? (bx - 12 - scale * 3) : (bx + bodyW);
-  const int tw = 12 + scale * 3;
-  renderer.fillRect(tx, cy - bodyH / 3 + tailWag, tw, (bodyH * 2) / 3, true);
-  if (pet_.stage == 4) {
-    // Crown Betta flowing fins
-    renderer.fillRect(tx - 6, cy - bodyH / 2 + tailWag, 8, bodyH, true);
-    renderer.fillRect(cx - bodyW / 4, by - 10, bodyW / 2, 10, true);
-  } else if (scale >= 2) {
-    // Dorsal fin
-    renderer.fillRect(cx - 8, by - 6, 16, 6, true);
-  }
+  // Gill curve
+  const int gillX = (dir > 0) ? (bx + bodyW - 15 - scale) : (bx + 15 + scale);
+  renderer.drawLine(gillX, cy - bodyH / 4, gillX - dir * 3, cy, 1, pet_.stage == 3);
+  renderer.drawLine(gillX - dir * 3, cy, gillX, cy + bodyH / 4, 1, pet_.stage == 3);
 
-  // Eye
-  const int ex = (dir > 0) ? (bx + bodyW - 10) : (bx + 6);
-  const bool eyeWhite = (pet_.stage != 3);
-  renderer.fillRect(ex, cy - 3, 5, 5, !eyeWhite);
-  renderer.fillRect(ex + 1, cy - 2, 3, 3, eyeWhite);
+  // Expressive eye
+  const int ex = (dir > 0) ? (bx + bodyW - 12) : (bx + 6);
+  const int ey = cy - 4;
+  if (pet_.stage == 3) {
+    renderer.fillRoundedRect(ex, ey, 7, 7, 3, Color::Black);
+    renderer.fillRoundedRect(ex + 2, ey + 2, 2, 2, 1, Color::White);
+  } else {
+    renderer.fillRoundedRect(ex, ey, 7, 7, 3, Color::White);
+    renderer.fillRoundedRect(ex + (dir > 0 ? 3 : 1), ey + 2, 3, 3, 1, Color::Black);
+  }
 }
 
 void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t val) const {
@@ -290,7 +328,7 @@ void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t va
   const int pw = renderer.getTextWidth(UI_10_FONT_ID, pct, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, x + w - pw, y, pct, true, EpdFontFamily::BOLD);
 
-  const int barY = y + 24;
+  const int barY = y + 27;
   const int barH = 14;
   renderer.drawRect(x, barY, w, barH, 1, true);
   const int fillW = (std::max(0, w - 4) * int(val)) / 100;
@@ -310,29 +348,43 @@ void FishPetActivity::render(RenderLock&&) {
   renderer.drawText(UI_10_FONT_ID, W - 20 - stW, 38, st, true, EpdFontFamily::BOLD);
   renderer.fillRect(20, 70, W - 40, 2, true);
 
-  // Tank border
+  // Tank double border
   renderer.drawRect(kTankX, kTankY, kTankW, kTankH, 2, true);
+  renderer.drawRect(kTankX + 4, kTankY + 4, kTankW - 8, kTankH - 8, 1, true);
 
   // Water surface wave
-  for (int x = kTankX + 6; x < kTankX + kTankW - 12; x += 18) {
-    const int wy = kTankY + 22 + (((x / 18 + animFrame_) & 1) ? 2 : 0);
-    renderer.fillRect(x, wy, 12, 2, true);
+  for (int x = kTankX + 10; x < kTankX + kTankW - 18; x += 20) {
+    const int wy = kTankY + 22 + (((x / 20 + animFrame_) & 1) ? 3 : 0);
+    renderer.drawLine(x, wy, x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), 1, true);
+    renderer.drawLine(x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), x + 18, wy, 1, true);
   }
 
-  // Sandy bottom + rocks
-  renderer.fillRect(kTankX + 2, kTankY + kTankH - 22, kTankW - 4, 20, true);
-  renderer.fillRoundedRect(kTankX + 34, kTankY + kTankH - 34, 34, 18, 8, Color::Black);
-  renderer.fillRoundedRect(kTankX + kTankW - 76, kTankY + kTankH - 30, 28, 14, 6, Color::Black);
+  // Curved sandy seabed + pebbles + mini arch rock
+  renderer.fillRect(kTankX + 4, kTankY + kTankH - 22, kTankW - 8, 18, true);
+  renderer.fillRoundedRect(kTankX + 18, kTankY + kTankH - 32, 120, 18, 9, Color::Black);
+  renderer.fillRoundedRect(kTankX + kTankW - 148, kTankY + kTankH - 30, 130, 16, 8, Color::Black);
+  // Decorative cave/arch on right
+  renderer.fillRoundedRect(kTankX + kTankW - 122, kTankY + kTankH - 64, 56, 40, 18, Color::Black);
+  renderer.fillRoundedRect(kTankX + kTankW - 108, kTankY + kTankH - 48, 28, 26, 12, Color::White);
 
-  // Swaying seaweed
+  // Leafy aquatic plants
   const int sway = (animFrame_ & 1) ? 4 : -4;
-  for (int seg = 0; seg < 6; ++seg) {
-    const int sy = kTankY + kTankH - 32 - seg * 16;
-    const int sx1 = kTankX + 50 + ((seg & 1) ? sway : 0);
-    const int sx2 = kTankX + kTankW - 60 + ((seg & 1) ? -sway : 0);
-    renderer.fillRect(sx1, sy, 6, 14, true);
-    renderer.fillRect(sx2, sy, 6, 14, true);
-  }
+  auto drawPlant = [&](int px, int heightSegs) {
+    int curX = px;
+    int curY = kTankY + kTankH - 26;
+    for (int seg = 0; seg < heightSegs; ++seg) {
+      const int nx = px + ((seg & 1) ? sway : -sway / 2);
+      const int ny = curY - 18;
+      renderer.drawLine(curX, curY, nx, ny, 2, true);
+      const int leafDir = (seg & 1) ? 1 : -1;
+      renderer.fillRoundedRect(nx + (leafDir > 0 ? 1 : -13), ny + 4, 12, 6, 3, Color::Black);
+      curX = nx;
+      curY = ny;
+    }
+  };
+  drawPlant(kTankX + 44, 6);
+  drawPlant(kTankX + 68, 4);
+  drawPlant(kTankX + kTankW - 44, 5);
 
   // Algae specks if tank needs cleaning
   if (pet_.clean < 65) {
@@ -340,46 +392,55 @@ void FishPetActivity::render(RenderLock&&) {
     for (int i = 0; i < specks; ++i) {
       const int ax = kTankX + 24 + ((i * 73) % (kTankW - 48));
       const int ay = kTankY + 40 + ((i * 47) % (kTankH - 80));
-      renderer.fillRect(ax, ay, 4, 4, true);
+      renderer.fillRoundedRect(ax, ay, 4, 4, 2, Color::Black);
     }
   }
 
-  // Bubbles
-  renderer.drawRect(kTankX + 64, bubbleY_, 8, 8, 1, true);
-  renderer.drawRect(kTankX + 76, std::max(kTankY + 30, bubbleY_ - 36), 6, 6, 1, true);
+  // Round air bubbles
+  auto drawBubble = [&](int bx, int by, int d) {
+    renderer.fillRoundedRect(bx, by, d, d, d / 2, Color::Black);
+    if (d >= 6) renderer.fillRoundedRect(bx + 2, by + 2, d - 4, d - 4, (d - 4) / 2, Color::White);
+  };
+  drawBubble(kTankX + 58, bubbleY_, 10);
+  drawBubble(kTankX + 74, std::max(kTankY + 30, bubbleY_ - 36), 7);
+  drawBubble(kTankX + 64, std::max(kTankY + 30, bubbleY_ - 64), 5);
 
-  // Food pellet
+  // Round food pellet
   if (foodX_ >= 0 && foodY_ >= 0) {
-    renderer.fillRect(foodX_ - 3, foodY_ - 3, 7, 7, true);
+    renderer.fillRoundedRect(foodX_ - 4, foodY_ - 4, 8, 8, 4, Color::Black);
   }
 
   // Fish
   drawFish(fishX_, fishY_, fishVx_ >= 0 ? 1 : -1, animFrame_);
 
-  // Happy indicator
+  // Cute pixel heart above fish when playing
   if (heartFrames_ > 0) {
-    renderer.fillRect(fishX_ - 8, fishY_ - 34, 16, 14, true);
-    renderer.drawText(UI_10_FONT_ID, fishX_ - 4, fishY_ - 36, "+", false, EpdFontFamily::BOLD);
+    const int hx = fishX_;
+    const int hy = fishY_ - 34;
+    renderer.fillRoundedRect(hx - 8, hy, 8, 8, 4, Color::Black);
+    renderer.fillRoundedRect(hx, hy, 8, 8, 4, Color::Black);
+    renderer.drawLine(hx - 7, hy + 5, hx, hy + 12, 2, true);
+    renderer.drawLine(hx + 7, hy + 5, hx, hy + 12, 2, true);
   }
 
-  // Status toast inside tank top-left
+  // Status toast inside tank top-left (28px tall so descenders never clip)
   if (!statusMsg_.empty()) {
     const int tw = renderer.getTextWidth(UI_10_FONT_ID, statusMsg_.c_str(), EpdFontFamily::BOLD) + 20;
-    renderer.fillRect(kTankX + 10, kTankY + 32, tw, 24, true);
-    renderer.drawText(UI_10_FONT_ID, kTankX + 20, kTankY + 36, statusMsg_.c_str(), false, EpdFontFamily::BOLD);
+    renderer.fillRoundedRect(kTankX + 12, kTankY + 32, tw, 28, 6, Color::Black);
+    renderer.drawText(UI_10_FONT_ID, kTankX + 22, kTankY + 36, statusMsg_.c_str(), false, EpdFontFamily::BOLD);
   }
 
-  // Stat bars
+  // Stat bars (clean spacing: 27px label-to-bar, 56px per row)
   const int barX = 24;
   const int barW = W - 48;
-  drawBar(barX, 480, barW, "Hunger", pet_.hunger);
+  drawBar(barX, 476, barW, "Hunger", pet_.hunger);
   drawBar(barX, 532, barW, "Tank Cleanliness", pet_.clean);
-  drawBar(barX, 584, barW, "Happiness", pet_.happy);
+  drawBar(barX, 588, barW, "Happiness", pet_.happy);
 
   char info[64];
   std::snprintf(info, sizeof(info), "Age: %lu min   Care Points: %lu",
                 static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints));
-  renderer.drawText(UI_10_FONT_ID, barX, 640, info, true);
+  renderer.drawText(UI_10_FONT_ID, barX, 646, info, true);
 
   const auto labels = mappedInput.mapLabels("Exit", "Feed", "Clean", "Play");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
