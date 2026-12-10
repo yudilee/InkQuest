@@ -1092,6 +1092,120 @@ bool Vm::step(bool* done, std::string* err) {
         }
         return false;
       };
+      auto evalInlineText = [&](const std::string& raw) -> std::string {
+        std::string s = raw;
+        if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+          s = s.substr(1, s.size() - 2);
+        }
+        std::string out;
+        out.reserve(s.size());
+        size_t p = 0;
+        while (p < s.size()) {
+          if (s[p] == '$' && (s.compare(p, 2, "${") == 0 || s.compare(p, 3, "$!{") == 0 ||
+                              s.compare(p, 4, "$!!{") == 0)) {
+            size_t brace = s.find('{', p);
+            size_t endb = s.find('}', brace + 1);
+            if (endb != std::string::npos) {
+              std::string vn = s.substr(brace + 1, endb - brace - 1);
+              for (char& ch : vn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              Value v;
+              std::string rep = rawValueOf(vn, &v) ? jsStr(v) : std::string();
+              if (s.compare(p, 4, "$!!{") == 0) {
+                for (char& ch : rep) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+              } else if (s.compare(p, 3, "$!{") == 0 && !rep.empty()) {
+                rep[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(rep[0])));
+              }
+              out += rep;
+              p = endb + 1;
+              continue;
+            }
+          }
+          out.push_back(s[p++]);
+        }
+        return out;
+      };
+      auto evalNumExpr = [&](const std::string& expr, double* outNum) -> bool {
+        struct Parser {
+          const std::string& s;
+          size_t pos = 0;
+          const decltype(rawValueOf)& lookup;
+          const decltype(toNum)& numOf;
+          void ws() {
+            while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t')) ++pos;
+          }
+          bool parseExpr(double* v) {
+            if (!parseTerm(v)) return false;
+            for (;;) {
+              ws();
+              if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) {
+                char op = s[pos++];
+                double r = 0;
+                if (!parseTerm(&r)) return false;
+                *v = (op == '+') ? (*v + r) : (*v - r);
+              } else break;
+            }
+            return true;
+          }
+          bool parseTerm(double* v) {
+            if (!parseFactor(v)) return false;
+            for (;;) {
+              ws();
+              if (pos < s.size() && (s[pos] == '*' || s[pos] == '/')) {
+                char op = s[pos++];
+                double r = 0;
+                if (!parseFactor(&r)) return false;
+                if (op == '*') *v *= r;
+                else *v = (r == 0.0) ? 0.0 : (*v / r);
+              } else break;
+            }
+            return true;
+          }
+          bool parseFactor(double* v) {
+            ws();
+            if (pos >= s.size()) return false;
+            if (s[pos] == '-') { ++pos; if (!parseFactor(v)) return false; *v = -(*v); return true; }
+            if (s[pos] == '(') {
+              ++pos;
+              if (!parseExpr(v)) return false;
+              ws();
+              if (pos < s.size() && s[pos] == ')') ++pos;
+              return true;
+            }
+            if ((s[pos] >= '0' && s[pos] <= '9') || s[pos] == '.') {
+              char* endp = nullptr;
+              *v = std::strtod(s.c_str() + pos, &endp);
+              if (endp == s.c_str() + pos) return false;
+              pos = static_cast<size_t>(endp - s.c_str());
+              return true;
+            }
+            if (std::isalpha(static_cast<unsigned char>(s[pos])) || s[pos] == '_') {
+              size_t st = pos;
+              while (pos < s.size() && (std::isalnum(static_cast<unsigned char>(s[pos])) || s[pos] == '_')) ++pos;
+              std::string id = s.substr(st, pos - st);
+              for (char& ch : id) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              ws();
+              if (pos < s.size() && s[pos] == '(') {
+                ++pos;
+                double arg = 0;
+                if (!parseExpr(&arg)) return false;
+                ws();
+                if (pos < s.size() && s[pos] == ')') ++pos;
+                if (id == "round") *v = std::round(arg);
+                else if (id == "floor") *v = std::floor(arg);
+                else if (id == "ceil") *v = std::ceil(arg);
+                else *v = arg;
+                return true;
+              }
+              Value vv;
+              if (!lookup(id, &vv)) return false;
+              *v = numOf(vv);
+              return true;
+            }
+            return false;
+          }
+        } p{expr, 0, rawValueOf, toNum};
+        return p.parseExpr(outNum);
+      };
       for (size_t i = 0; i < lines.size(); ++i) {
         std::string kind, rest;
         const size_t sp = lines[i].find_first_of(" \t");
@@ -1100,49 +1214,34 @@ bool Vm::step(bool* done, std::string* err) {
         while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.erase(rest.begin());
 
         if (kind == "percent") {
-          const size_t sp2 = rest.find_first_of(" \t");
-          const std::string var = sp2 == std::string::npos ? rest : rest.substr(0, sp2);
+          size_t tokEnd = 0;
+          int pDepth = 0;
+          while (tokEnd < rest.size()) {
+            const char ch = rest[tokEnd];
+            if (ch == '(') ++pDepth;
+            else if (ch == ')' && pDepth > 0) --pDepth;
+            else if ((ch == ' ' || ch == '\t') && pDepth == 0) break;
+            ++tokEnd;
+          }
+          const std::string exprTok = rest.substr(0, tokEnd);
+          std::string lbl = (tokEnd < rest.size()) ? rest.substr(tokEnd + 1) : std::string();
+          while (!lbl.empty() && (lbl.front() == ' ' || lbl.front() == '\t')) lbl.erase(lbl.begin());
+          double pctVal = 0.0;
           Value val;
-          if (!rawValueOf(var, &val)) continue;
+          if (exprTok.find('(') != std::string::npos) {
+            if (!evalNumExpr(exprTok, &pctVal)) continue;
+          } else if (rawValueOf(exprTok, &val)) {
+            pctVal = toNum(val);
+          } else {
+            continue;
+          }
           ChartEntry e;
           e.kind = ChartEntry::kPercent;
           e.opposed = false;
-          e.label = sp2 == std::string::npos ? prettifyVar(var) : rest.substr(sp2 + 1);
-          e.value = toNum(val);
+          e.label = lbl.empty() ? prettifyVar(exprTok) : evalInlineText(lbl);
+          e.value = pctVal;
           chart_.push_back(std::move(e));
         } else if (kind == "text") {
-          auto evalInlineText = [&](const std::string& raw) -> std::string {
-            std::string s = raw;
-            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
-              s = s.substr(1, s.size() - 2);
-            }
-            std::string out;
-            out.reserve(s.size());
-            size_t p = 0;
-            while (p < s.size()) {
-              if (s[p] == '$' && (s.compare(p, 2, "${") == 0 || s.compare(p, 3, "$!{") == 0 ||
-                                  s.compare(p, 4, "$!!{") == 0)) {
-                size_t brace = s.find('{', p);
-                size_t endb = s.find('}', brace + 1);
-                if (endb != std::string::npos) {
-                  std::string vn = s.substr(brace + 1, endb - brace - 1);
-                  for (char& ch : vn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                  Value v;
-                  std::string rep = rawValueOf(vn, &v) ? jsStr(v) : std::string();
-                  if (s.compare(p, 4, "$!!{") == 0) {
-                    for (char& ch : rep) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-                  } else if (s.compare(p, 3, "$!{") == 0 && !rep.empty()) {
-                    rep[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(rep[0])));
-                  }
-                  out += rep;
-                  p = endb + 1;
-                  continue;
-                }
-              }
-              out.push_back(s[p++]);
-            }
-            return out;
-          };
           if (!rest.empty() && rest[0] == '(') {
             bool inQ = false;
             int depth = 0;

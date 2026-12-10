@@ -28,7 +28,7 @@ class VnReaderActivity final : public Activity {
   std::string getCurrentBookPath() const override { return packPath_; }
 
  private:
-  enum class UiMode : uint8_t { kStartMenu, kStory, kMenu, kSlotMenu, kBacklog, kFontMenu, kChapterMenu };
+  enum class UiMode : uint8_t { kStartMenu, kStory, kMenu, kSlotMenu, kBacklog, kFontMenu, kChapterMenu, kGallery };
   enum OverlayAction : uint8_t {
     kActContinue = 0,
     kActNewGame,
@@ -36,6 +36,9 @@ class VnReaderActivity final : public Activity {
     kActChapters,
     kActBacklog,
     kActFont,
+    kActGallery,
+    kActQuickSave,
+    kActAutoSkip,
     kActRestart,
     kActTitleScreen,
     kActExit,
@@ -60,6 +63,12 @@ class VnReaderActivity final : public Activity {
   bool finished_ = false;
   bool hideUi_ = false;
   bool grayEnabled_ = true;
+  bool statusBar_ = false;
+  bool autoSkip_ = false;
+  unsigned long lastAutoSkipAt_ = 0;
+  int textRefreshes_ = 0;
+  int galleryIdx_ = 0;
+  int paintedGalleryIdx_ = -2;
   bool storyStarted_ = false;
   bool paintedStartArt_ = false;
 
@@ -112,6 +121,7 @@ class VnReaderActivity final : public Activity {
   void paintOverlayList(const char* title, const char* bBack, const char* bConfirm,
                         const char* bPrev, const char* bNext);
   void paintBacklog();
+  void paintGallery();
 
   void logf(const char* fmt, ...);
   void flushLog();

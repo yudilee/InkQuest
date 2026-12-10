@@ -388,12 +388,95 @@ void VnReaderActivity::advanceVm(bool resetPage) {
   saveToFile(savePath());
 }
 
+static std::string stripVnMarkup(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size();) {
+    if (s.compare(i, 3, "[b]") == 0 || s.compare(i, 3, "[i]") == 0) {
+      i += 3;
+    } else if (s.compare(i, 4, "[/b]") == 0 || s.compare(i, 4, "[/i]") == 0) {
+      i += 4;
+    } else {
+      out.push_back(s[i++]);
+    }
+  }
+  return out;
+}
+
+static void updateStyleFlags(const std::string& s, bool& bold, bool& italic) {
+  for (size_t i = 0; i < s.size();) {
+    if (s.compare(i, 3, "[b]") == 0) {
+      bold = true;
+      i += 3;
+    } else if (s.compare(i, 4, "[/b]") == 0) {
+      bold = false;
+      i += 4;
+    } else if (s.compare(i, 3, "[i]") == 0) {
+      italic = true;
+      i += 3;
+    } else if (s.compare(i, 4, "[/i]") == 0) {
+      italic = false;
+      i += 4;
+    } else {
+      ++i;
+    }
+  }
+}
+
+static void drawStyledLine(GfxRenderer& renderer, int fontId, int x, int y, const std::string& line, bool fg) {
+  bool bold = false;
+  bool italic = false;
+  int cx = x;
+  size_t i = 0;
+  while (i < line.size()) {
+    size_t tagPos = line.find('[', i);
+    size_t segEnd = (tagPos == std::string::npos) ? line.size() : tagPos;
+    if (segEnd > i) {
+      const std::string seg = line.substr(i, segEnd - i);
+      EpdFontFamily::Style style = EpdFontFamily::REGULAR;
+      if (bold && italic) style = EpdFontFamily::BOLD_ITALIC;
+      else if (bold) style = EpdFontFamily::BOLD;
+      else if (italic) style = EpdFontFamily::ITALIC;
+      renderer.ensureSdCardFontReady(fontId, seg.c_str(), style == EpdFontFamily::REGULAR ? 0x01 : 0x0F);
+      renderer.drawText(fontId, cx, y, seg.c_str(), fg, style);
+      cx += renderer.getTextWidth(fontId, seg.c_str(), style);
+      i = segEnd;
+    }
+    if (i < line.size()) {
+      if (line.compare(i, 3, "[b]") == 0) {
+        bold = true;
+        i += 3;
+      } else if (line.compare(i, 4, "[/b]") == 0) {
+        bold = false;
+        i += 4;
+      } else if (line.compare(i, 3, "[i]") == 0) {
+        italic = true;
+        i += 3;
+      } else if (line.compare(i, 4, "[/i]") == 0) {
+        italic = false;
+        i += 4;
+      } else {
+        const std::string ch(1, line[i++]);
+        EpdFontFamily::Style style = (bold && italic) ? EpdFontFamily::BOLD_ITALIC
+                                   : bold             ? EpdFontFamily::BOLD
+                                   : italic           ? EpdFontFamily::ITALIC
+                                                      : EpdFontFamily::REGULAR;
+        renderer.drawText(fontId, cx, y, ch.c_str(), fg, style);
+        cx += renderer.getTextWidth(fontId, ch.c_str(), style);
+      }
+    }
+  }
+}
+
 void VnReaderActivity::wrapTextLines(const std::string& srcText, int fontId, int maxW,
                                      std::vector<std::string>& outLines) const {
   outLines.clear();
   if (srcText.empty()) return;
-  renderer.ensureSdCardFontReady(fontId, srcText.c_str());
+  const std::string plain = stripVnMarkup(srcText);
+  renderer.ensureSdCardFontReady(fontId, plain.c_str());
 
+  bool lineBold = false;
+  bool lineItalic = false;
   size_t pos = 0;
   const size_t n = srcText.size();
   while (pos < n) {
@@ -406,6 +489,12 @@ void VnReaderActivity::wrapTextLines(const std::string& srcText, int fontId, int
     }
 
     std::string cur;
+    auto prefixForState = [&]() -> std::string {
+      std::string p;
+      if (lineBold) p += "[b]";
+      if (lineItalic) p += "[i]";
+      return p;
+    };
     size_t i = pos;
     while (i < paraEnd) {
       while (i < paraEnd && srcText[i] == ' ') ++i;
@@ -413,25 +502,34 @@ void VnReaderActivity::wrapTextLines(const std::string& srcText, int fontId, int
       size_t wEnd = srcText.find(' ', i);
       if (wEnd == std::string::npos || wEnd > paraEnd) wEnd = paraEnd;
       std::string word = srcText.substr(i, wEnd - i);
-      std::string cand = cur.empty() ? word : (cur + " " + word);
+      std::string cand = cur.empty() ? (prefixForState() + word) : (cur + " " + word);
 
-      if (renderer.getTextWidth(fontId, cand.c_str()) <= maxW) {
+      if (renderer.getTextWidth(fontId, stripVnMarkup(cand).c_str()) <= maxW) {
         cur = std::move(cand);
+        updateStyleFlags(word, lineBold, lineItalic);
         i = wEnd;
       } else if (!cur.empty()) {
         outLines.push_back(std::move(cur));
         cur.clear();
       } else {
+        std::string plainWord = stripVnMarkup(word);
         size_t cut = 1;
-        while (cut < word.size()) {
+        while (cut < plainWord.size()) {
           size_t next = cut + 1;
-          while (next < word.size() && (static_cast<uint8_t>(word[next]) & 0xC0u) == 0x80u) ++next;
-          std::string slice = word.substr(0, next);
+          while (next < plainWord.size() && (static_cast<uint8_t>(plainWord[next]) & 0xC0u) == 0x80u) ++next;
+          std::string slice = plainWord.substr(0, next);
           if (renderer.getTextWidth(fontId, slice.c_str()) > maxW) break;
           cut = next;
         }
-        outLines.push_back(word.substr(0, cut));
-        i += cut;
+        outLines.push_back(prefixForState() + plainWord.substr(0, cut));
+        if (cut >= plainWord.size()) {
+          updateStyleFlags(word, lineBold, lineItalic);
+          i = wEnd;
+        } else {
+          // Fallback: advance past the word if single unbreakable token overflowed
+          updateStyleFlags(word, lineBold, lineItalic);
+          i = wEnd;
+        }
       }
     }
     if (!cur.empty()) outLines.push_back(std::move(cur));
@@ -497,6 +595,11 @@ void VnReaderActivity::openStartMenu() {
     overlaySelectable_.push_back(true);
     overlayActions_.push_back(kActChapters);
   }
+  if (pack_ && pack_->assetCount() > 0) {
+    overlayItems_.push_back("CG Gallery");
+    overlaySelectable_.push_back(true);
+    overlayActions_.push_back(kActGallery);
+  }
   overlayItems_.push_back("Font & Display");
   overlaySelectable_.push_back(true);
   overlayActions_.push_back(kActFont);
@@ -520,10 +623,15 @@ void VnReaderActivity::openMainMenu() {
     overlayActions_.push_back(act);
   };
   push("Resume Story", kActResume);
+  push("Quick Save (Slot 1)", kActQuickSave);
+  push(autoSkip_ ? "Auto-Skip: On" : "Auto-Skip: Off", kActAutoSkip);
   push("Save / Load Slots", kActSlots);
   push("Dialogue Backlog", kActBacklog);
   if (pack_ && !pack_->chapters().empty()) {
     push("Chapters / Acts", kActChapters);
+  }
+  if (pack_ && pack_->assetCount() > 0) {
+    push("CG Gallery", kActGallery);
   }
   push("Font & Display", kActFont);
   push("Restart Story", kActRestart);
@@ -595,6 +703,9 @@ void VnReaderActivity::openFontMenu(UiMode returnTo) {
   overlaySelectable_.push_back(true);
 
   overlayItems_.push_back(std::string("Grayscale CGs: ") + (grayEnabled_ ? "On" : "Off"));
+  overlaySelectable_.push_back(true);
+
+  overlayItems_.push_back(std::string("Status Bar: ") + (statusBar_ ? "On" : "Off"));
   overlaySelectable_.push_back(true);
 
   if (overlayCursor_ >= static_cast<int>(overlayItems_.size())) overlayCursor_ = 0;
@@ -680,6 +791,33 @@ void VnReaderActivity::loop() {
     return;
   }
 
+  // ---- CG Gallery mode ----------------------------------------------------
+  if (mode_ == UiMode::kGallery) {
+    const int n = pack_ ? static_cast<int>(pack_->assetCount()) : 0;
+    if (mappedInput.wasReleased(B::Back)) {
+      if (returnMode_ == UiMode::kStartMenu) {
+        openStartMenu();
+      } else {
+        openMainMenu();
+      }
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Left) ||
+                  mappedInput.wasReleased(B::PageBack))) {
+      galleryIdx_ = (galleryIdx_ - 1 + n) % n;
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
+                  mappedInput.wasReleased(B::PageForward) || mappedInput.wasReleased(B::Confirm))) {
+      galleryIdx_ = (galleryIdx_ + 1) % n;
+      requestUpdate(true);
+      return;
+    }
+    return;
+  }
+
   // ---- Modal list overlays (Start Menu, Menu, Slots, Chapters, Font) -------
   if (mode_ != UiMode::kStory) {
     const int n = static_cast<int>(overlayItems_.size());
@@ -757,6 +895,26 @@ void VnReaderActivity::loop() {
             openFontMenu(curMode);
             requestUpdate(true);
             break;
+          case kActGallery:
+            if (pack_ && pack_->assetCount() > 0) {
+              returnMode_ = curMode;
+              galleryIdx_ = 0;
+              paintedGalleryIdx_ = -2;
+              mode_ = UiMode::kGallery;
+              requestUpdate(true);
+            }
+            break;
+          case kActQuickSave: {
+            const bool ok = saveToFile(slotPath(1));
+            toast_ = ok ? "Quick Saved Slot 1" : "Save failed";
+            closeOverlayToStory();
+            break;
+          }
+          case kActAutoSkip:
+            autoSkip_ = !autoSkip_;
+            lastAutoSkipAt_ = millis();
+            closeOverlayToStory();
+            break;
           case kActTitleScreen:
             saveToFile(savePath());
             openStartMenu();
@@ -786,6 +944,8 @@ void VnReaderActivity::loop() {
           SETTINGS.saveToFile();
         } else if (overlayCursor_ == 2) {
           grayEnabled_ = !grayEnabled_;
+        } else if (overlayCursor_ == 3) {
+          statusBar_ = !statusBar_;
         }
         layoutPages();
         if (page_ * linesPerPage_ >= lines_.size() && !lines_.empty()) {
@@ -829,6 +989,30 @@ void VnReaderActivity::loop() {
       requestUpdate(true);
     }
     return;
+  }
+
+  // ---- Auto-Skip (Fast-Forward) -------------------------------------------
+  if (autoSkip_) {
+    if (finished_ || ev_.kind == vnp::Event::kMenu) {
+      autoSkip_ = false;
+    } else if (mappedInput.wasReleased(B::Back) || mappedInput.wasReleased(B::Left) ||
+               mappedInput.wasReleased(B::Right) || mappedInput.wasReleased(B::Up) ||
+               mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageBack) ||
+               mappedInput.wasReleased(B::PageForward) || mappedInput.wasReleased(B::Confirm)) {
+      autoSkip_ = false;
+      requestUpdate(true);
+      return;
+    } else if (millis() - lastAutoSkipAt_ >= 1200) {
+      lastAutoSkipAt_ = millis();
+      const size_t totalPages = lines_.empty() ? 1 : (lines_.size() + linesPerPage_ - 1) / linesPerPage_;
+      if (page_ + 1 < totalPages) {
+        ++page_;
+      } else {
+        advanceVm(true);
+      }
+      requestUpdate(true);
+      return;
+    }
   }
 
   // ---- Story mode 1-tap 4-front-button shortcuts --------------------------
@@ -983,16 +1167,17 @@ void VnReaderActivity::drawStoryBand() {
     const size_t end = std::min(lines_.size(), start + linesPerPage_);
     for (size_t i = start; i < end; ++i) {
       if (!lines_[i].empty()) {
-        renderer.drawText(fontId, marginX, y, lines_[i].c_str(), true, EpdFontFamily::REGULAR);
+        drawStyledLine(renderer, fontId, marginX, y, lines_[i], true);
       }
       y += lineH;
     }
-    if (!toast_.empty()) {
+    const std::string& badge = !toast_.empty() ? toast_ : (autoSkip_ ? std::string("AUTO") : std::string());
+    if (!badge.empty()) {
       const int toastW = std::min(220, W - marginX - rightMargin);
       const int toastX = W - rightMargin - toastW;
       const int toastY = bandY + 6;
       renderer.fillRect(toastX, toastY, toastW, 24, true);
-      renderer.drawText(UI_10_FONT_ID, toastX + 10, toastY + 4, toast_.c_str(), false, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, toastX + 10, toastY + 4, badge.c_str(), false, EpdFontFamily::BOLD);
     }
     drawButtonBar("Menu", finished_ ? "Exit" : "Next", "Hide UI", "Font");
   }
@@ -1224,7 +1409,7 @@ void VnReaderActivity::paintBacklog() {
   const size_t end = std::min(backlogLines_.size(), start + backlogPerPage_);
   for (size_t i = start; i < end; ++i) {
     if (!backlogLines_[i].empty()) {
-      renderer.drawText(fontId, 24, y, backlogLines_[i].c_str(), true, EpdFontFamily::REGULAR);
+      drawStyledLine(renderer, fontId, 24, y, backlogLines_[i], true);
     }
     y += lineH;
   }
@@ -1232,6 +1417,83 @@ void VnReaderActivity::paintBacklog() {
   clearHintStrip(W, H);
   drawButtonBar("Back", "Close", "Prev", "Next");
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void VnReaderActivity::paintGallery() {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const int n = pack_ ? static_cast<int>(pack_->assetCount()) : 0;
+  renderer.clearScreen(0xFF);
+  if (n <= 0) {
+    renderer.drawCenteredText(UI_12_FONT_ID, H / 2 - 12, "No CGs in pack", true, EpdFontFamily::BOLD);
+    drawButtonBar("Back", "", "", "");
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+    return;
+  }
+  if (galleryIdx_ < 0 || galleryIdx_ >= n) galleryIdx_ = 0;
+
+  vnp::Asset asset{};
+  const bool hasAsset = pack_->readAsset(static_cast<size_t>(galleryIdx_), asset);
+  const bool useGray = grayEnabled_ && hasAsset && asset.format == 2;
+  auto drawRow = [&](int rowY, const uint8_t* row, uint16_t w) { renderer.drawImage(row, 0, rowY, w, 1); };
+  std::string err;
+  if (hasAsset) {
+    pack_->decodeAssetRows(static_cast<size_t>(galleryIdx_), drawRow, &err, 0);
+  }
+  char badge[40];
+  std::snprintf(badge, sizeof(badge), "CG %d / %d", galleryIdx_ + 1, n);
+  renderer.fillRect(12, 12, 130, 26, true);
+  renderer.drawText(UI_10_FONT_ID, 22, 17, badge, false, EpdFontFamily::BOLD);
+  drawButtonBar("Back", "Next", "Prev", "Next");
+
+  if (useGray && galleryIdx_ != paintedGalleryIdx_) {
+    std::vector<uint8_t> p0Cache;
+    bool haveP0 = false;
+    if (!renderer.supportsAbsoluteGrayscale()) {
+      haveP0 = pack_->readPlane0Blob(static_cast<size_t>(galleryIdx_), p0Cache, 49152);
+    }
+    if (renderer.supportsAbsoluteGrayscale()) {
+      if (renderer.supportsDirectGrayscale()) {
+        renderer.displayDirectGrayscaleBase(HalDisplay::HALF_REFRESH);
+      } else {
+        renderer.displayAbsoluteGrayscaleBase(HalDisplay::HALF_REFRESH);
+      }
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(static_cast<size_t>(galleryIdx_), 1, drawRow, &err);
+      renderer.copyGrayscaleLsbBuffers();
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0xFF);
+      pack_->decodeAssetRowsAbsolute(static_cast<size_t>(galleryIdx_), 2, drawRow, &err);
+      renderer.copyGrayscaleMsbBuffers();
+    } else {
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      renderer.preconditionGrayscale();
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(static_cast<size_t>(galleryIdx_), drawRow, &err, 1);
+      renderer.copyGrayscaleLsbBuffers();
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+      renderer.clearScreen(0x00);
+      pack_->decodeAssetRows(static_cast<size_t>(galleryIdx_), drawRow, &err, 2);
+      renderer.copyGrayscaleMsbBuffers();
+    }
+    renderer.displayGrayBuffer();
+    renderer.setRenderMode(GfxRenderer::BW);
+    renderer.clearScreen(0xFF);
+    if (haveP0) {
+      pack_->decodePackBitsRows(p0Cache.data(), p0Cache.size(), asset.w, asset.h, drawRow, &err);
+    } else {
+      pack_->decodeAssetRows(static_cast<size_t>(galleryIdx_), drawRow, &err, 0);
+    }
+    renderer.fillRect(12, 12, 130, 26, true);
+    renderer.drawText(UI_10_FONT_ID, 22, 17, badge, false, EpdFontFamily::BOLD);
+    drawButtonBar("Back", "Next", "Prev", "Next");
+    renderer.cleanupGrayscaleWithFrameBuffer();
+  } else {
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  }
+  paintedGalleryIdx_ = galleryIdx_;
 }
 
 void VnReaderActivity::render(RenderLock&&) {
@@ -1271,6 +1533,10 @@ void VnReaderActivity::render(RenderLock&&) {
     paintBacklog();
     return;
   }
+  if (mode_ == UiMode::kGallery) {
+    paintGallery();
+    return;
+  }
 
   const int bandH = (pack_ && pack_->bandH()) ? pack_->bandH() : 156;
   const int bandY = (pack_ && pack_->bandH()) ? pack_->bandY() : (H - bandH);
@@ -1305,6 +1571,11 @@ void VnReaderActivity::render(RenderLock&&) {
 
   if (!hideUi_) {
     drawStoryBand();
+    if (statusBar_) {
+      renderer.fillRect(0, 0, W, 26, false);
+      renderer.fillRect(0, 26, W, 1, true);
+      GUI.drawDisplayStatusBar(renderer, UITheme::getHeaderRect(renderer, 0).y);
+    }
   }
 
   if (useGray) {
@@ -1374,10 +1645,25 @@ void VnReaderActivity::render(RenderLock&&) {
     } else {
       pack_->decodeAssetRows(static_cast<size_t>(loadedAsset_), drawStoryRow, &gerr, 0);
     }
-    if (!hideUi_) drawStoryBand();
+    if (!hideUi_) {
+      drawStoryBand();
+      if (statusBar_) {
+        renderer.fillRect(0, 0, W, 26, false);
+        renderer.fillRect(0, 26, W, 1, true);
+        GUI.drawDisplayStatusBar(renderer, UITheme::getHeaderRect(renderer, 0).y);
+      }
+    }
+    textRefreshes_ = 0;
     renderer.cleanupGrayscaleWithFrameBuffer();
   } else {
-    renderer.displayBuffer(artChanged ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+    if (artChanged) {
+      textRefreshes_ = 0;
+    } else {
+      ++textRefreshes_;
+    }
+    const bool fullStep = artChanged || (textRefreshes_ >= 8);
+    if (fullStep) textRefreshes_ = 0;
+    renderer.displayBuffer(fullStep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   }
 
   paintedAsset_ = loadedAsset_;
