@@ -4,6 +4,7 @@
 #include "util/BatteryDiagnosticLog.h"
 #endif
 
+#include "activities/plugins/FishPetActivity.h"
 #include "activities/plugins/PluginCatalogActivity.h"
 
 #if CROSSINK_SCALABLE_FONTS
@@ -1108,6 +1109,10 @@ bool ActivityManager::goToPlugins(const bool networkBootReady) {
   }
   replaceActivity(std::move(plugins));
   return true;
+}
+
+void ActivityManager::goToFishPet() {
+  replaceActivity(std::make_unique<FishPetActivity>(renderer, mappedInput));
 }
 
 void ActivityManager::goToBrowser() {

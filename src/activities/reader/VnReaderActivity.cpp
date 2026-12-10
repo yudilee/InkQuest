@@ -1613,11 +1613,11 @@ void VnReaderActivity::paintSlotMenu() {
   renderer.clearScreen(0xFF);
   char hdr[64];
   std::snprintf(hdr, sizeof(hdr), "%s Slots (Page %d/%d)", slotSaveMode_ ? "Save" : "Load", pageIdx + 1, totalPages);
-  renderer.drawText(UI_12_FONT_ID, marginX, 8, hdr, true, EpdFontFamily::BOLD);
-  renderer.fillRect(marginX, 40, W - marginX - rightMargin, 2, true);
+  renderer.drawText(UI_12_FONT_ID, marginX, 6, hdr, true, EpdFontFamily::BOLD);
+  renderer.fillRect(marginX, 42, W - marginX - rightMargin, 2, true);
 
   const int availW = W - marginX - rightMargin;
-  const int availH = H - bottomReserve - 50;
+  const int availH = H - bottomReserve - 54;
   const int gapX = 12;
   const int gapY = 10;
   const int cardW = (availW - (cols - 1) * gapX) / cols;
@@ -1628,7 +1628,7 @@ void VnReaderActivity::paintSlotMenu() {
     const int col = i % cols;
     const int row = i / cols;
     const int cx = marginX + col * (cardW + gapX);
-    const int cy = 48 + row * (cardH + gapY);
+    const int cy = 50 + row * (cardH + gapY);
     const bool sel = (idx == overlayCursor_);
     const std::string& snip = overlayItems_[static_cast<size_t>(idx)];
     const bool has = !snip.empty();
@@ -1642,10 +1642,11 @@ void VnReaderActivity::paintSlotMenu() {
       renderer.drawRect(cx, cy, cardW, cardH, true);
     }
 
+    const int hdrH = 32;
     const int thumbW = isLandscape ? 120 : 72;
     const int thumbH = isLandscape ? 72 : 120;
     const int tx = cx + 10;
-    const int ty = isLandscape ? (cy + 34) : (cy + std::max(8, (cardH - thumbH) / 2));
+    const int ty = isLandscape ? (cy + hdrH + 10) : (cy + hdrH + std::max(6, (cardH - hdrH - thumbH) / 2));
     if (static_cast<size_t>(idx) < slotThumbs_.size() && slotThumbs_[static_cast<size_t>(idx)].w > 0) {
       vnthumb::draw(renderer, tx, ty, slotThumbs_[static_cast<size_t>(idx)], false);
     } else {
@@ -1656,7 +1657,6 @@ void VnReaderActivity::paintSlotMenu() {
     }
 
     // Card header bar (inverted when selected for crisp low-ghosting contrast)
-    const int hdrH = 26;
     if (sel) {
       renderer.fillRect(cx + 2, cy + 2, cardW - 4, hdrH, true);
     } else {
@@ -1675,7 +1675,7 @@ void VnReaderActivity::paintSlotMenu() {
     std::vector<std::string> snipLines;
     wrapTextLines(has ? snip : std::string("(empty slot)"), UI_10_FONT_ID, infoW, snipLines);
     const int lineH = std::max(14, renderer.getLineHeight(UI_10_FONT_ID) + 2);
-    int ly = cy + hdrH + 8;
+    int ly = cy + hdrH + 10;
     for (size_t li = 0; li < snipLines.size() && ly + lineH <= cy + cardH - 6; ++li) {
       renderer.drawText(UI_10_FONT_ID, infoX, ly, snipLines[li].c_str(), true);
       ly += lineH;

@@ -1723,7 +1723,7 @@ void VnReader2Activity::paintSlotMenu() {
       renderer.drawRect(mx, cy, contentW, cardH, 1, true);
     }
 
-    const int hdrH = 28;
+    const int hdrH = 32;
     if (sel) {
       renderer.fillRect(mx + 2, cy + 2, contentW - 4, hdrH, true);
     } else {
