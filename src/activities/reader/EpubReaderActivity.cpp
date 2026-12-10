@@ -1,4 +1,5 @@
 #include "EpubReaderActivity.h"
+#include "activities/plugins/FishPetReward.h"
 
 #include <Arduino.h>
 #include <BidiUtils.h>
@@ -2714,6 +2715,7 @@ void EpubReaderActivity::onEnter() {
 }
 
 void EpubReaderActivity::onExit() {
+  fishpet::awardCare(2);
   sdFontSystem.setContentSizeScales({512, 192});
   sdFontSystem.setSettingsPersistenceCallback(nullptr, nullptr);
   // Drop the scalable-family catalog retained during reading. The active font

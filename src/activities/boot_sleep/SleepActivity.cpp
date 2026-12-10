@@ -24,6 +24,7 @@
 #include <string_view>
 
 #include "../home/RecentBookProgress.h"
+#include "../plugins/FishPetReward.h"
 #include "../reader/BookStatsTracking.h"
 #include "../reader/BookStatsView.h"
 #include "../reader/EpubReaderActivity.h"
@@ -598,6 +599,14 @@ void SleepActivity::onEnter() {
 
   if (!sleepPopupShown) showSleepPopup();
   if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+
+  if (fishpet::isSleepScreenEnabled()) {
+    display.setInverted(false);
+    fishpet::renderSleepScreen(renderer);
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+    monochromeFrame = true;
+    return;
+  }
 
   switch (sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):

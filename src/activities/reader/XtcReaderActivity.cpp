@@ -6,6 +6,7 @@
  */
 
 #include "XtcReaderActivity.h"
+#include "activities/plugins/FishPetReward.h"
 
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -161,6 +162,7 @@ void XtcReaderActivity::onEnter() {
 }
 
 void XtcReaderActivity::onExit() {
+  fishpet::awardCare(2);
   mappedInput.setReaderTouchscreenOverride(false);
   Activity::onExit();
 

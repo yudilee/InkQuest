@@ -82,6 +82,9 @@ void FishPetActivity::loadState() {
   pet_.happy = std::min<uint8_t>(buf[7], 100);
   pet_.sick = buf[8] ? 1 : 0;
   pet_.waste = std::min<uint8_t>(buf[9], 3);
+  pet_.sleepScreen = buf[10] ? 1 : 0;
+  sleeping_ = (pet_.sleepScreen != 0);
+  if (sleeping_) lightOn_ = false;
   std::memcpy(&pet_.ageMinutes, buf + 12, 4);
   std::memcpy(&pet_.carePoints, buf + 16, 4);
   std::memcpy(&pet_.lastSavedSec, buf + 20, 8);
@@ -97,6 +100,7 @@ void FishPetActivity::saveState() const {
   buf[7] = pet_.happy;
   buf[8] = pet_.sick;
   buf[9] = pet_.waste;
+  buf[10] = pet_.sleepScreen;
   std::memcpy(buf + 12, &pet_.ageMinutes, 4);
   std::memcpy(buf + 16, &pet_.carePoints, 4);
   const time_t now = std::time(nullptr);
@@ -162,10 +166,11 @@ void FishPetActivity::activateTool(int idx) {
       foodY_ = kWaterTop + 6;
       statusMsg_ = "Feeding flakes!";
       break;
-    case 1:  // Clean waste & algae
+    case 1:  // Clean waste & algae (+ manual ghosting cleanup!)
       pet_.waste = 0;
       pet_.algae = (pet_.algae > 35) ? static_cast<uint8_t>(pet_.algae - 35) : 0;
       pet_.carePoints += 2;
+      fullCleanOnce_ = true;
       statusMsg_ = "Cleaned waste & algae!";
       break;
     case 2:  // Filter / water change + cycle decor
@@ -203,17 +208,17 @@ void FishPetActivity::activateTool(int idx) {
       lightOn_ = !lightOn_;
       statusMsg_ = lightOn_ ? "Tank light ON" : "Tank light OFF";
       break;
-    case 6:  // Sleep toggle
+    case 6:  // Sleep toggle + Sleep Screen option
       sleeping_ = !sleeping_;
-      if (sleeping_) lightOn_ = false;
-      else lightOn_ = true;
-      statusMsg_ = sleeping_ ? "Fish sleeping (Zzz)" : "Good morning!";
+      pet_.sleepScreen = sleeping_ ? 1 : 0;
+      lightOn_ = !sleeping_;
+      statusMsg_ = sleeping_ ? "Sleep Screen: ON (Zzz)" : "Awake (Sleep Screen OFF)";
       break;
   }
   statusUntil_ = now + 2000;
   checkEvolution();
   saveState();
-  requestUpdate(idx == 1 || idx == 5);
+  requestUpdate();
 }
 
 void FishPetActivity::loop() {
@@ -246,7 +251,8 @@ void FishPetActivity::loop() {
     statusUntil_ = 0;
   }
 
-  if (now - lastStepAt_ >= 750) {
+  const unsigned long stepInterval = sleeping_ ? 2000UL : 750UL;
+  if (now - lastStepAt_ >= stepInterval) {
     lastStepAt_ = now;
     ++animFrame_;
     if (heartFrames_ > 0) --heartFrames_;
@@ -335,6 +341,23 @@ void FishPetActivity::loop() {
       }
     }
 
+    // Companion fish 3 (Pufferfish) unlocked at Lvl 4+
+    if (level() >= 4 && !sleeping_) {
+      fish4X_ += fish4Vx_;
+      fish4Y_ += fish4Vy_;
+      if (fish4X_ < kTankX + 44) { fish4X_ = kTankX + 44; fish4Vx_ = std::abs(fish4Vx_); }
+      else if (fish4X_ > kTankX + kTankW - 78) { fish4X_ = kTankX + kTankW - 78; fish4Vx_ = -std::abs(fish4Vx_); }
+      if (fish4Y_ < kWaterTop + 40) { fish4Y_ = kWaterTop + 40; fish4Vy_ = std::abs(fish4Vy_); }
+      else if (fish4Y_ > kSandTop - 54) { fish4Y_ = kSandTop - 54; fish4Vy_ = -std::abs(fish4Vy_); }
+    }
+
+    // Companion fish 4 (Catfish bottom-dweller) unlocked at Lvl 5+
+    if (level() >= 5 && !sleeping_) {
+      fish5X_ += fish5Vx_;
+      if (fish5X_ < kTankX + 60) { fish5X_ = kTankX + 60; fish5Vx_ = std::abs(fish5Vx_); }
+      else if (fish5X_ > kTankX + kTankW - 140) { fish5X_ = kTankX + kTankW - 140; fish5Vx_ = -std::abs(fish5Vx_); }
+    }
+
     // Algae crew patrol along sandy seabed
     shrimpX_ += shrimpVx_;
     if (shrimpX_ < kTankX + 54) {
@@ -364,6 +387,7 @@ void FishPetActivity::loop() {
       if (pet_.hunger > 0) --pet_.hunger;
       if (pet_.waste > 0 && pet_.algae < 100) pet_.algae = static_cast<uint8_t>(std::min(100, pet_.algae + 2));
       if (pet_.happy > 0 && animFrame_ % 48 == 0) --pet_.happy;
+      if (pet_.algae < 20 && pet_.hunger >= 50) ++pet_.carePoints;  // Clean tank streak bonus
       if (pet_.algae >= 80 || pet_.hunger <= 10) pet_.sick = 1;
       checkEvolution();
     }
@@ -510,7 +534,8 @@ void FishPetActivity::render(RenderLock&&) {
   }
   if (decorIdx_ == 1 || decorIdx_ == 2 || level() >= 3) {
     const int chestX = (decorIdx_ == 1 && level() < 3) ? (kTankX + kTankW - 76) : (kTankX + kTankW - 142);
-    fishart::drawSprite(renderer, fishart::kChest, 16, chestX, kSandTop - 22, 2);
+    const bool nearChest = (std::abs(fishX_ - chestX) < 60 && fishY_ > kSandTop - 100);
+    fishart::drawSprite(renderer, nearChest ? fishart::kChestOpen : fishart::kChest, 16, chestX, kSandTop - 22, 2);
   }
 
   // Algae crew (Shrimp & Snail)
@@ -548,6 +573,14 @@ void FishPetActivity::render(RenderLock&&) {
     fishart::drawOutlinedSprite(renderer, fishart::kMollyOut, fishart::kMollyFill, 16, fish3X_, fish3Y_, 2,
                                 fish3Vx_ < 0);
   }
+  if (level() >= 4) {
+    const auto& pout = (heartFrames_ > 0) ? fishart::kPufferPuffedOut : fishart::kPufferOut;
+    fishart::drawOutlinedSprite(renderer, pout, fishart::kPufferFill, 16, fish4X_, fish4Y_, 2, fish4Vx_ < 0);
+  }
+  if (level() >= 5) {
+    fishart::drawOutlinedSprite(renderer, fishart::kCatfishOut, fishart::kCatfishFill, 16, fish5X_, kSandTop - 32, 2,
+                                fish5Vx_ < 0);
+  }
 
   // Behavior indicators: Zzz, Heart, Sick
   if (sleeping_) {
@@ -580,15 +613,17 @@ void FishPetActivity::render(RenderLock&&) {
   drawBar(24 + colW + 10, 586, colW, "Happy", pet_.happy);
   drawBar(24 + 2 * (colW + 10), 586, colW, "Clean", static_cast<uint8_t>(100 - pet_.algae));
 
-  char info[72];
-  std::snprintf(info, sizeof(info), "Tool: %s   Age: %lu min   Care: %lu", toolName(toolIdx_),
-                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints));
+  char info[80];
+  std::snprintf(info, sizeof(info), "%s | %lum | Care %lu | SleepScr:%s", toolName(toolIdx_),
+                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints),
+                pet_.sleepScreen ? "ON" : "OFF");
   renderer.drawText(UI_10_FONT_ID, 24, 646, info, true);
 
   const auto labels = mappedInput.mapLabels("Exit", toolName(toolIdx_), "Prev", "Next");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  const bool doFull = (fastRefreshes_ == 0);
+  const bool doFull = (fastRefreshes_ == 0) || fullCleanOnce_;
+  fullCleanOnce_ = false;
   renderer.displayBuffer(doFull ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   fastRefreshes_ = 1;
 }

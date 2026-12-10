@@ -25,6 +25,7 @@ class FishPetActivity final : public Activity {
     uint8_t happy = 85;  // 0..100
     uint8_t sick = 0;    // 0 or 1
     uint8_t waste = 0;   // 0..3 poop spots on sand
+    uint8_t sleepScreen = 0;  // 1 = use Virtual Aquarium as device sleep screen
     uint32_t ageMinutes = 0;
     uint32_t carePoints = 0;
     uint64_t lastSavedSec = 0;
@@ -51,6 +52,16 @@ class FishPetActivity final : public Activity {
   int fish3Y_ = 360;
   int fish3Vx_ = 7;
   int fish3Vy_ = -3;
+
+  int fish4X_ = 140;  // Pufferfish (Lvl 4+)
+  int fish4Y_ = 310;
+  int fish4Vx_ = 6;
+  int fish4Vy_ = 2;
+
+  int fish5X_ = 200;  // Catfish bottom-dweller (Lvl 5+)
+  int fish5Vx_ = -5;
+
+  bool fullCleanOnce_ = false;
 
   // Algae crew on seabed
   int shrimpX_ = 110;
