@@ -62,7 +62,7 @@ class FishPetActivity final : public Activity {
   int fish5Vx_ = -5;
 
   bool fullCleanOnce_ = false;
-
+  bool paused_ = false;
   // Algae crew on seabed
   int shrimpX_ = 110;
   int shrimpVx_ = 5;
@@ -79,6 +79,7 @@ class FishPetActivity final : public Activity {
   int heartFrames_ = 0;
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
+  unsigned long lastInputAt_ = 0;
   unsigned long statusUntil_ = 0;
   GfxRenderer::Orientation prevOrientation_ = GfxRenderer::Portrait;
 

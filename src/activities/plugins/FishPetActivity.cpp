@@ -60,6 +60,8 @@ void FishPetActivity::onEnter() {
   applyElapsed();
   checkEvolution();
   lastStepAt_ = millis();
+  lastInputAt_ = lastStepAt_;
+  paused_ = false;
   requestUpdate(true);
 }
 
@@ -229,6 +231,19 @@ void FishPetActivity::loop() {
     finish();
     return;
   }
+  const bool anyNav = mappedInput.wasReleased(B::Left) || mappedInput.wasReleased(B::Up) ||
+                      mappedInput.wasReleased(B::PageBack) || mappedInput.wasReleased(B::Right) ||
+                      mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward) ||
+                      mappedInput.wasReleased(B::Confirm);
+  if (anyNav) {
+    lastInputAt_ = now;
+    if (paused_) {
+      paused_ = false;
+      statusMsg_.clear();
+      requestUpdate();
+      return;
+    }
+  }
   if (mappedInput.wasReleased(B::Left) || mappedInput.wasReleased(B::Up) ||
       mappedInput.wasReleased(B::PageBack)) {
     toolIdx_ = (toolIdx_ + 6) % 7;
@@ -245,6 +260,15 @@ void FishPetActivity::loop() {
     activateTool(toolIdx_);
     return;
   }
+
+  if (!paused_ && (now - lastInputAt_ >= 90000UL)) {
+    paused_ = true;
+    statusMsg_ = "Paused (press any key)";
+    statusUntil_ = 0;
+    requestUpdate();
+    return;
+  }
+  if (paused_) return;
 
   if (!statusMsg_.empty() && statusUntil_ != 0 && now >= statusUntil_) {
     statusMsg_.clear();
@@ -449,13 +473,16 @@ void FishPetActivity::render(RenderLock&&) {
   const int stW = renderer.getTextWidth(UI_10_FONT_ID, st, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, W - 20 - stW, 36, st, true, EpdFontFamily::BOLD);
 
+  const int tankW = W - 32;  // Adapts cleanly to both X4 (480px) and X3 (528px)
+  const int tankX = 16;
+  const int innerX = tankX + 6;
+  const int innerW = tankW - 12;
+
   // Retro double pixel-art bezel
-  renderer.drawRect(kTankX, kTankY, kTankW, kTankH, 3, true);
-  renderer.drawRect(kTankX + 5, kTankY + 5, kTankW - 10, kTankH - 10, 1, true);
+  renderer.drawRect(tankX, kTankY, tankW, kTankH, 3, true);
+  renderer.drawRect(tankX + 5, kTankY + 5, tankW - 10, kTankH - 10, 1, true);
 
   // 7-Icon Toolbar inside top bezel
-  const int innerX = kTankX + 6;
-  const int innerW = kTankW - 12;
   const int slotW = innerW / 7;
   const int toolY = kTankY + 6;
   renderer.fillRect(innerX, toolY + kToolH, innerW, 2, true);
@@ -489,58 +516,96 @@ void FishPetActivity::render(RenderLock&&) {
   // Night tint dots when tank light is OFF
   if (!lightOn_) {
     for (int ny = kWaterTop + 8; ny < kSandTop - 4; ny += 12) {
-      for (int nx = kTankX + 14 + ((ny & 4) ? 6 : 0); nx < kTankX + kTankW - 14; nx += 14) {
+      for (int nx = tankX + 14 + ((ny & 4) ? 6 : 0); nx < tankX + tankW - 14; nx += 14) {
         renderer.drawPixel(nx, ny, true);
       }
     }
   }
 
+  // Glass algae smudges when Algae > 50%
+  if (pet_.algae > 50) {
+    const int smudges = (int(pet_.algae) - 45) / 5;
+    for (int i = 0; i < smudges; ++i) {
+      const int ax = tankX + 20 + ((i * 89) % (tankW - 48));
+      const int ay = kWaterTop + 20 + ((i * 53) % (kSandTop - kWaterTop - 50));
+      renderer.drawLine(ax, ay, ax + 6, ay - 4, 1, true);
+      renderer.drawPixel(ax + 3, ay + 2, true);
+    }
+  }
+
   // Water surface wave
-  for (int x = kTankX + 12; x < kTankX + kTankW - 20; x += 20) {
+  for (int x = tankX + 12; x < tankX + tankW - 20; x += 20) {
     const int wy = kWaterTop + (((x / 20 + animFrame_) & 1) ? 2 : 0);
     renderer.drawLine(x, wy, x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), 1, true);
     renderer.drawLine(x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), x + 18, wy, 1, true);
   }
 
   // Textured sandy seabed
-  renderer.drawLine(kTankX + 6, kSandTop, kTankX + 140, kSandTop - 4, 2, true);
-  renderer.drawLine(kTankX + 140, kSandTop - 4, kTankX + 290, kSandTop + 2, 2, true);
-  renderer.drawLine(kTankX + 290, kSandTop + 2, kTankX + kTankW - 6, kSandTop - 4, 2, true);
+  renderer.drawLine(tankX + 6, kSandTop, tankX + 140, kSandTop - 4, 2, true);
+  renderer.drawLine(tankX + 140, kSandTop - 4, tankX + 290, kSandTop + 2, 2, true);
+  renderer.drawLine(tankX + 290, kSandTop + 2, tankX + tankW - 6, kSandTop - 4, 2, true);
   for (int sy = kSandTop + 4; sy < kTankY + kTankH - kFooterH - 8; sy += 5) {
-    for (int sx = kTankX + 12 + ((sy & 1) ? 4 : 0); sx < kTankX + kTankW - 12; sx += 9) {
+    for (int sx = tankX + 12 + ((sy & 1) ? 4 : 0); sx < tankX + tankW - 12; sx += 9) {
       renderer.fillRect(sx, sy, 2, 2, true);
     }
   }
 
-  // Leafy seaweed on left
-  const int sway = (animFrame_ & 1) ? 3 : -3;
-  auto drawPlant = [&](int px, int segs) {
+  // Diverse Aquatic Plants: Vallisneria (tall ribbon blades), Rotala (bushy stems), Java Moss (cushions)
+  const int sway = (animFrame_ & 1) ? 4 : -4;
+  // 1. Vallisneria (left: 3 tall wavy ribbon blades)
+  for (int b = 0; b < 3; ++b) {
+    const int bx = tankX + 24 + b * 11;
+    const int bh = 110 + (b % 2) * 35;
+    int cx = bx, cy = kSandTop - 2;
+    for (int seg = 0; seg < bh / 22; ++seg) {
+      const int nx = bx + ((seg & 1) ? sway : -sway / 2);
+      const int ny = cy - 22;
+      renderer.drawLine(cx, cy, nx, ny, 2, true);
+      cx = nx;
+      cy = ny;
+    }
+  }
+  // 2. Rotala (fine opposite-leaf stems)
+  auto drawRotala = [&](int px, int segs) {
     int cx = px, cy = kSandTop - 2;
     for (int s = 0; s < segs; ++s) {
-      const int nx = px + ((s & 1) ? sway : -sway / 2);
-      const int ny = cy - 16;
+      const int nx = px + ((s & 1) ? (sway / 2) : -(sway / 2));
+      const int ny = cy - 14;
       renderer.drawLine(cx, cy, nx, ny, 2, true);
-      renderer.fillRoundedRect(nx + ((s & 1) ? 2 : -12), ny + 4, 10, 5, 2, Color::Black);
+      renderer.fillRoundedRect(nx - 9, ny + 3, 8, 4, 2, Color::Black);
+      renderer.fillRoundedRect(nx + 2, ny + 3, 8, 4, 2, Color::Black);
       cx = nx;
       cy = ny;
     }
   };
-  drawPlant(kTankX + 34, 5);
-  drawPlant(kTankX + 54, 4);
+  drawRotala(tankX + 76, 6);
+  drawRotala(tankX + tankW - 104, 5);
+  // 3. Java Moss cushions on rocks/castle base
+  auto drawMoss = [&](int mx, int my, int mw) {
+    renderer.fillRoundedRect(mx, my, mw, 10, 5, Color::Black);
+    for (int sx = mx + 3; sx < mx + mw - 3; sx += 5) {
+      renderer.drawPixel(sx, my + 3, false);
+      renderer.drawPixel(sx + 2, my + 6, false);
+    }
+  };
+  drawMoss(tankX + 102, kSandTop - 8, 32);
+  drawMoss(tankX + tankW - 88, kSandTop - 8, 30);
 
   // Decor on right/center-right sand: Castle, Treasure Chest, or Both
+  const int castleX = tankX + tankW - 76;
   if (decorIdx_ == 0 || decorIdx_ == 2 || level() >= 3) {
-    fishart::drawSprite(renderer, fishart::kCastle, 18, kTankX + kTankW - 76, kSandTop - 52, 3);
+    fishart::drawSprite(renderer, fishart::kCastle, 18, castleX, kSandTop - 52, 3);
   }
   if (decorIdx_ == 1 || decorIdx_ == 2 || level() >= 3) {
-    const int chestX = (decorIdx_ == 1 && level() < 3) ? (kTankX + kTankW - 76) : (kTankX + kTankW - 142);
+    const int chestX = (decorIdx_ == 1 && level() < 3) ? castleX : (tankX + tankW - 148);
     const bool nearChest = (std::abs(fishX_ - chestX) < 60 && fishY_ > kSandTop - 100);
     fishart::drawSprite(renderer, nearChest ? fishart::kChestOpen : fishart::kChest, 16, chestX, kSandTop - 22, 2);
   }
 
-  // Algae crew (Shrimp & Snail)
+  // Algae crew (Shrimp & Snail — Snail climbs Castle wall when near right edge!)
   fishart::drawSprite(renderer, fishart::kShrimp0, 14, shrimpX_, kSandTop - 16, 2, shrimpVx_ < 0);
-  fishart::drawSprite(renderer, fishart::kSnail0, 14, snailX_, kSandTop - 16, 2, snailVx_ < 0);
+  const int snailY = (snailX_ > castleX - 24) ? (kSandTop - 32 - ((animFrame_ & 2) ? 8 : 0)) : (kSandTop - 16);
+  fishart::drawSprite(renderer, fishart::kSnail0, 14, snailX_, snailY, 2, snailVx_ < 0);
 
   // Poop / waste spots on sand
   for (int w = 0; w < pet_.waste; ++w) {
@@ -605,7 +670,7 @@ void FishPetActivity::render(RenderLock&&) {
   char foot[64];
   std::snprintf(foot, sizeof(foot), "[ %s ]  [ ALGAE: %u%% ]  [ LVL %d ]", mood, unsigned(pet_.algae), level());
   const int fw = renderer.getTextWidth(UI_10_FONT_ID, foot, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, kTankX + (kTankW - fw) / 2, footY + 6, foot, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, tankX + (tankW - fw) / 2, footY + 6, foot, true, EpdFontFamily::BOLD);
 
   // Compact 3-column stat bars below tank (zero wasted blank space!)
   const int colW = (W - 48 - 20) / 3;
