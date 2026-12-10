@@ -71,10 +71,11 @@ uint16_t readCachedCount(const std::string& datPath) {
   return ok ? count : 0;
 }
 
-std::string fitTextWidth(GfxRenderer& r, int fontId, const std::string& text, int maxW) {
-  if (r.getTextWidth(fontId, text.c_str()) <= maxW) return text;
+std::string fitTextWidth(GfxRenderer& r, int fontId, const std::string& text, int maxW,
+                         EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+  if (r.getTextWidth(fontId, text.c_str(), style) <= maxW) return text;
   std::string out = text;
-  while (out.size() > 3 && r.getTextWidth(fontId, (out + "...").c_str()) > maxW) {
+  while (out.size() > 3 && r.getTextWidth(fontId, (out + "...").c_str(), style) > maxW) {
     out.pop_back();
   }
   return out + "...";
@@ -567,7 +568,7 @@ void RssReaderActivity::render(RenderLock&&) {
       for (size_t i = 0; i < feeds_.size() && y < H - 100; ++i) {
         const bool sel = (static_cast<int>(i) == feedIdx_);
         if (sel) renderer.fillRect(16, y - 4, W - 32, 48, true);
-        const std::string title = fitTextWidth(renderer, UI_12_FONT_ID, feeds_[i].name, W - 130);
+        const std::string title = fitTextWidth(renderer, UI_12_FONT_ID, feeds_[i].name, W - 140, EpdFontFamily::BOLD);
         renderer.drawText(UI_12_FONT_ID, 26, y, title.c_str(), !sel, EpdFontFamily::BOLD);
         char cnt[24];
         std::snprintf(cnt, sizeof(cnt), "%u items", static_cast<unsigned>(feeds_[i].cachedCount));
@@ -576,29 +577,30 @@ void RssReaderActivity::render(RenderLock&&) {
         y += 54;
       }
     }
-    renderer.drawText(UI_10_FONT_ID, 20, H - 84, "Right: Wi-Fi Sync & Disconnect | Config: /rss/feeds.txt", true);
+    renderer.drawText(UI_10_FONT_ID, 20, H - 84, "Right: Sync (Wi-Fi) | Edit: /rss/feeds.txt", true);
     const auto labels = mappedInput.mapLabels("Back", "Open", "Prev", "Next");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (view_ == View::ARTICLES) {
     const char* fname = (feedIdx_ >= 0 && feedIdx_ < static_cast<int>(feeds_.size())) ? feeds_[feedIdx_].name.c_str() : "";
-    renderer.drawText(UI_10_FONT_ID, 20, 62, fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 40).c_str(), true,
+    renderer.drawText(UI_10_FONT_ID, 20, 62,
+                      fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 40, EpdFontFamily::BOLD).c_str(), true,
                       EpdFontFamily::BOLD);
     if (articles_.empty()) {
       renderer.drawText(UI_12_FONT_ID, 20, 110, "No cached articles yet.", true);
       renderer.drawText(UI_10_FONT_ID, 20, 144, "Go Back and press Right to Sync via Wi-Fi.", true);
     } else {
-      const int maxVisible = std::max(4, (H - 160) / 56);
+      const int maxVisible = std::max(4, (H - 170) / 60);
       const int start = (articleIdx_ / maxVisible) * maxVisible;
-      int y = 92;
+      int y = 94;
       for (int i = start; i < static_cast<int>(articles_.size()) && i < start + maxVisible; ++i) {
         const bool sel = (i == articleIdx_);
-        if (sel) renderer.fillRect(16, y - 4, W - 32, 50, true);
-        const std::string t = fitTextWidth(renderer, UI_12_FONT_ID, articles_[i].title, W - 44);
+        if (sel) renderer.fillRect(16, y - 4, W - 32, 54, true);
+        const std::string t = fitTextWidth(renderer, UI_12_FONT_ID, articles_[i].title, W - 52, EpdFontFamily::BOLD);
         renderer.drawText(UI_12_FONT_ID, 24, y, t.c_str(), !sel, EpdFontFamily::BOLD);
         if (!articles_[i].date.empty()) {
-          renderer.drawText(UI_10_FONT_ID, 24, y + 24, articles_[i].date.c_str(), !sel);
+          renderer.drawText(UI_10_FONT_ID, 24, y + 26, articles_[i].date.c_str(), !sel);
         }
-        y += 56;
+        y += 60;
       }
     }
     const auto labels = mappedInput.mapLabels("Back", "Read", "Prev", "Next");
@@ -606,7 +608,7 @@ void RssReaderActivity::render(RenderLock&&) {
   } else {
     // View::READER
     const auto& art = articles_[articleIdx_];
-    const std::string t = fitTextWidth(renderer, UI_10_FONT_ID, art.title, W - 40);
+    const std::string t = fitTextWidth(renderer, UI_10_FONT_ID, art.title, W - 44, EpdFontFamily::BOLD);
     renderer.drawText(UI_10_FONT_ID, 20, 62, t.c_str(), true, EpdFontFamily::BOLD);
     renderer.drawLine(16, 86, W - 16, 86, 1, true);
 
