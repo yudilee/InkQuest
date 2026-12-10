@@ -588,7 +588,7 @@ void FishPetActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels("Exit", toolName(toolIdx_), "Prev", "Next");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  const bool doFull = (fastRefreshes_ == 0 || fastRefreshes_ >= 12);
+  const bool doFull = (fastRefreshes_ == 0);
   renderer.displayBuffer(doFull ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
-  fastRefreshes_ = doFull ? 1 : (fastRefreshes_ + 1);
+  fastRefreshes_ = 1;
 }
