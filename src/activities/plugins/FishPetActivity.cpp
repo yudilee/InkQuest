@@ -15,14 +15,14 @@
 namespace {
 constexpr char kPetSavePath[] = "/.crosspoint/fishpet.dat";
 constexpr uint8_t kMagic[4] = {'F', 'S', 'H', '2'};
-constexpr int kTankX = 20;
-constexpr int kTankY = 76;
-constexpr int kTankW = 440;
-constexpr int kTankH = 392;
-constexpr int kToolH = 44;
-constexpr int kFooterH = 32;
+constexpr int kTankX = 16;
+constexpr int kTankY = 70;
+constexpr int kTankW = 448;
+constexpr int kTankH = 504;
+constexpr int kToolH = 46;
+constexpr int kFooterH = 34;
 constexpr int kWaterTop = kTankY + kToolH + 14;
-constexpr int kSandTop = kTankY + kTankH - kFooterH - 24;
+constexpr int kSandTop = kTankY + kTankH - kFooterH - 26;
 
 const char* stageName(uint8_t stage) {
   switch (stage) {
@@ -168,11 +168,12 @@ void FishPetActivity::activateTool(int idx) {
       pet_.carePoints += 2;
       statusMsg_ = "Cleaned waste & algae!";
       break;
-    case 2:  // Filter / water change
+    case 2:  // Filter / water change + cycle decor
       pet_.algae = (pet_.algae > 25) ? static_cast<uint8_t>(pet_.algae - 25) : 0;
       pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 10));
       pet_.carePoints += 1;
-      statusMsg_ = "Fresh water filtered!";
+      decorIdx_ = (decorIdx_ + 1) % 3;
+      statusMsg_ = "Water filtered!";
       break;
     case 3:  // Medicine
       if (pet_.sick) {
@@ -185,7 +186,7 @@ void FishPetActivity::activateTool(int idx) {
         statusMsg_ = "Fish is healthy!";
       }
       break;
-    case 4:  // Play / Heart
+    case 4:  // Play / Heart + Pearl toy chase
       if (sleeping_) {
         sleeping_ = false;
         lightOn_ = true;
@@ -194,8 +195,9 @@ void FishPetActivity::activateTool(int idx) {
       if (pet_.hunger > 5) pet_.hunger -= 3;
       pet_.carePoints += 2;
       heartFrames_ = 4;
-      fishVx_ = -fishVx_;
-      statusMsg_ = "Happy heart!";
+      toyX_ = (fishX_ < kTankX + kTankW / 2) ? (kTankX + kTankW - 96) : (kTankX + 96);
+      toyY_ = kWaterTop + 90;
+      statusMsg_ = "Playing with pearl!";
       break;
     case 5:  // Light toggle
       lightOn_ = !lightOn_;
@@ -262,6 +264,16 @@ void FishPetActivity::loop() {
             foodX_ = -1;
             foodY_ = -1;
           }
+        } else if (toyX_ >= 0) {
+          fishVx_ = (toyX_ >= fishX_) ? 12 : -12;
+          fishVy_ = (toyY_ >= fishY_) ? 8 : -8;
+          fishX_ += fishVx_;
+          fishY_ += fishVy_;
+          if (std::abs(fishX_ - toyX_) < 26 && std::abs(fishY_ - toyY_) < 26) {
+            toyX_ = -1;
+            toyY_ = -1;
+            heartFrames_ = 4;
+          }
         } else {
           fishX_ += fishVx_;
           fishY_ += fishVy_;
@@ -300,6 +312,26 @@ void FishPetActivity::loop() {
       } else if (fish2Y_ > kSandTop - 60) {
         fish2Y_ = kSandTop - 60;
         fish2Vy_ = -std::abs(fish2Vy_);
+      }
+    }
+
+    // Companion fish 2 (Molly) unlocked at Lvl 3+
+    if (level() >= 3 && !sleeping_) {
+      fish3X_ += fish3Vx_;
+      fish3Y_ += fish3Vy_;
+      if (fish3X_ < kTankX + 40) {
+        fish3X_ = kTankX + 40;
+        fish3Vx_ = std::abs(fish3Vx_);
+      } else if (fish3X_ > kTankX + kTankW - 74) {
+        fish3X_ = kTankX + kTankW - 74;
+        fish3Vx_ = -std::abs(fish3Vx_);
+      }
+      if (fish3Y_ < kWaterTop + 30) {
+        fish3Y_ = kWaterTop + 30;
+        fish3Vy_ = std::abs(fish3Vy_);
+      } else if (fish3Y_ > kSandTop - 52) {
+        fish3Y_ = kSandTop - 52;
+        fish3Vy_ = -std::abs(fish3Vy_);
       }
     }
 
@@ -348,25 +380,24 @@ void FishPetActivity::drawMainFish(int cx, int cy, int dir, int frame) const {
     return;
   }
   if (pet_.stage == 1) {
-    fishart::drawSprite(renderer, fishart::kFry, 12, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, fishart::kFryOut, fishart::kFryFill, 12, cx, cy, 2, flip);
     return;
   }
   if (pet_.stage == 3) {
-    const auto& sp = (frame & 1) ? fishart::kGuppy0 : fishart::kGuppy1;
-    fishart::drawSprite(renderer, sp, 16, cx, cy, 2, flip);
+    const auto& out = (frame & 1) ? fishart::kGuppyOut1 : fishart::kGuppyOut0;
+    fishart::drawOutlinedSprite(renderer, out, fishart::kGuppyFill, 16, cx, cy, 2, flip);
     return;
   }
   if (pet_.stage == 4) {
-    fishart::drawSprite(renderer, fishart::kBetta0, 16, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, fishart::kBettaOut, fishart::kBettaFill, 16, cx, cy, 2, flip);
     return;
   }
   if (pet_.stage == 5) {
-    fishart::drawSprite(renderer, fishart::kMolly0, 16, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, fishart::kMollyOut, fishart::kMollyFill, 16, cx, cy, 2, flip);
     return;
   }
-  // Goldfish (2x scale = 32x24 px, crisp and spacious!)
-  const auto& sp = (frame & 1) ? fishart::kGoldfish0 : fishart::kGoldfish1;
-  fishart::drawSprite(renderer, sp, 16, cx, cy, 2, flip);
+  const auto& out = (frame & 1) ? fishart::kGoldfishOut1 : fishart::kGoldfishOut0;
+  fishart::drawOutlinedSprite(renderer, out, fishart::kGoldfishFill, 16, cx, cy, 2, flip);
 }
 
 void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t val) const {
@@ -472,8 +503,14 @@ void FishPetActivity::render(RenderLock&&) {
   drawPlant(kTankX + 34, 5);
   drawPlant(kTankX + 54, 4);
 
-  // Castle on right sand
-  fishart::drawSprite(renderer, fishart::kCastle, 18, kTankX + kTankW - 76, kSandTop - 52, 3);
+  // Decor on right/center-right sand: Castle, Treasure Chest, or Both
+  if (decorIdx_ == 0 || decorIdx_ == 2 || level() >= 3) {
+    fishart::drawSprite(renderer, fishart::kCastle, 18, kTankX + kTankW - 76, kSandTop - 52, 3);
+  }
+  if (decorIdx_ == 1 || decorIdx_ == 2 || level() >= 3) {
+    const int chestX = (decorIdx_ == 1 && level() < 3) ? (kTankX + kTankW - 76) : (kTankX + kTankW - 142);
+    fishart::drawSprite(renderer, fishart::kChest, 16, chestX, kSandTop - 22, 2);
+  }
 
   // Algae crew (Shrimp & Snail)
   fishart::drawSprite(renderer, fishart::kShrimp0, 14, shrimpX_, kSandTop - 16, 2, shrimpVx_ < 0);
@@ -495,12 +532,20 @@ void FishPetActivity::render(RenderLock&&) {
     renderer.fillRect(foodX_ - 2, foodY_ - 2, 5, 5, true);
     renderer.fillRect(foodX_ + 8, foodY_ - 10, 4, 4, true);
   }
+  if (toyX_ >= 0 && toyY_ >= 0) {
+    renderer.fillRoundedRect(toyX_ - 7, toyY_ - 7, 14, 14, 7, Color::Black);
+    renderer.fillRoundedRect(toyX_ - 4, toyY_ - 4, 8, 8, 4, Color::White);
+  }
 
-  // Main fish + Companion Guppy (Lvl 2+)
+  // Main fish + Companion Guppy (Lvl 2+) + Companion Molly (Lvl 3+)
   drawMainFish(fishX_, fishY_, fishVx_, animFrame_);
   if (level() >= 2) {
-    const auto& gsp = (animFrame_ & 1) ? fishart::kGuppy1 : fishart::kGuppy0;
-    fishart::drawSprite(renderer, gsp, 16, fish2X_, fish2Y_, 2, fish2Vx_ < 0);
+    const auto& gout = (animFrame_ & 1) ? fishart::kGuppyOut1 : fishart::kGuppyOut0;
+    fishart::drawOutlinedSprite(renderer, gout, fishart::kGuppyFill, 16, fish2X_, fish2Y_, 2, fish2Vx_ < 0);
+  }
+  if (level() >= 3) {
+    fishart::drawOutlinedSprite(renderer, fishart::kMollyOut, fishart::kMollyFill, 16, fish3X_, fish3Y_, 2,
+                                fish3Vx_ < 0);
   }
 
   // Behavior indicators: Zzz, Heart, Sick
@@ -528,17 +573,16 @@ void FishPetActivity::render(RenderLock&&) {
   const int fw = renderer.getTextWidth(UI_10_FONT_ID, foot, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, kTankX + (kTankW - fw) / 2, footY + 6, foot, true, EpdFontFamily::BOLD);
 
-  // Detailed stat bars below tank
-  const int barX = 24;
-  const int barW = W - 48;
-  drawBar(barX, 482, barW, "Hunger", pet_.hunger);
-  drawBar(barX, 534, barW, "Happiness", pet_.happy);
-  drawBar(barX, 586, barW, "Tank Cleanliness", static_cast<uint8_t>(100 - pet_.algae));
+  // Compact 3-column stat bars below tank (zero wasted blank space!)
+  const int colW = (W - 48 - 20) / 3;
+  drawBar(24, 586, colW, "Hunger", pet_.hunger);
+  drawBar(24 + colW + 10, 586, colW, "Happy", pet_.happy);
+  drawBar(24 + 2 * (colW + 10), 586, colW, "Clean", static_cast<uint8_t>(100 - pet_.algae));
 
-  char info[64];
+  char info[72];
   std::snprintf(info, sizeof(info), "Tool: %s   Age: %lu min   Care: %lu", toolName(toolIdx_),
                 static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints));
-  renderer.drawText(UI_10_FONT_ID, barX, 646, info, true);
+  renderer.drawText(UI_10_FONT_ID, 24, 646, info, true);
 
   const auto labels = mappedInput.mapLabels("Exit", toolName(toolIdx_), "Prev", "Next");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

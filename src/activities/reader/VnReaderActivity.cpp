@@ -14,6 +14,8 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
+#include "RecentBooksStore.h"
+#include "activities/plugins/FishPetReward.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -315,6 +317,11 @@ void VnReaderActivity::onEnter() {
 
   APP_STATE.openEpubPath = packPath_;
   APP_STATE.saveToFile();
+  {
+    const std::string title = (pack_ && !pack_->title().empty()) ? pack_->title() : packPath_;
+    RECENT_BOOKS.addOrUpdateBook(packPath_, title, "Visual Novel", "");
+    RECENT_BOOKS.saveToFile();
+  }
 
   {
     HalFile cfg;
@@ -338,6 +345,7 @@ void VnReaderActivity::onEnter() {
 void VnReaderActivity::onExit() {
   if (storyStarted_) {
     saveToFile(savePath());
+    fishpet::awardCare(2);
   }
   flushLog();
   vm_.reset();

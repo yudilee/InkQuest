@@ -15,6 +15,8 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "Logging.h"
+#include "RecentBooksStore.h"
+#include "activities/plugins/FishPetReward.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -116,6 +118,8 @@ void VnReader2Activity::onEnter() {
   }
   APP_STATE.openEpubPath = path_;
   APP_STATE.saveToFile();
+  RECENT_BOOKS.addOrUpdateBook(path_, storyTitle(), "Interactive Fiction", "");
+  RECENT_BOOKS.saveToFile();
   savPath_ = path_ + ".sav";
   achPath_ = path_ + ".ach";
   loadAchievements();
@@ -125,6 +129,9 @@ void VnReader2Activity::onEnter() {
 }
 
 void VnReader2Activity::onExit() {
+  if (storyStarted_) {
+    fishpet::awardCare(2);
+  }
   saveNow();
   vm_.reset();
   pack_.reset();

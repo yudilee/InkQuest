@@ -32,19 +32,25 @@ class FishPetActivity final : public Activity {
 
   PetState pet_;
   int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep
+  int decorIdx_ = 0; // 0=Castle, 1=Chest, 2=Both
   bool lightOn_ = true;
   bool sleeping_ = false;
 
-  // Main fish + companion fish (unlocked at Lvl 2+)
-  int fishX_ = 180;
-  int fishY_ = 220;
+  // Main fish + companion fish (unlocked at Lvl 2+ and Lvl 3+)
+  int fishX_ = 170;
+  int fishY_ = 260;
   int fishVx_ = 10;
   int fishVy_ = 4;
 
   int fish2X_ = 300;
-  int fish2Y_ = 195;
+  int fish2Y_ = 210;
   int fish2Vx_ = -8;
   int fish2Vy_ = 3;
+
+  int fish3X_ = 230;
+  int fish3Y_ = 360;
+  int fish3Vx_ = 7;
+  int fish3Vy_ = -3;
 
   // Algae crew on seabed
   int shrimpX_ = 110;
@@ -52,11 +58,13 @@ class FishPetActivity final : public Activity {
   int snailX_ = 260;
   int snailVx_ = 2;
 
-  int bubbleY_ = 340;
+  int bubbleY_ = 420;
   int animFrame_ = 0;
   int fastRefreshes_ = 0;
   int foodX_ = -1;
   int foodY_ = -1;
+  int toyX_ = -1;
+  int toyY_ = -1;
   int heartFrames_ = 0;
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
