@@ -5,6 +5,7 @@
 #endif
 
 #include "activities/plugins/FishPetActivity.h"
+#include "activities/plugins/RssReaderActivity.h"
 #include "activities/plugins/PluginCatalogActivity.h"
 
 #if CROSSINK_SCALABLE_FONTS
@@ -1113,6 +1114,10 @@ bool ActivityManager::goToPlugins(const bool networkBootReady) {
 
 void ActivityManager::goToFishPet() {
   replaceActivity(std::make_unique<FishPetActivity>(renderer, mappedInput));
+}
+
+void ActivityManager::goToRssReader(bool autoSync) {
+  replaceActivity(std::make_unique<RssReaderActivity>(renderer, mappedInput, autoSync));
 }
 
 void ActivityManager::goToBrowser() {

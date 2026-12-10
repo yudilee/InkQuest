@@ -59,6 +59,7 @@ enum class HomeMenuAction {
   Library,
   Plugins,
   FishPet,
+  RssReader,
   ReadingStats,
   Bookmarks,
   FileTransfer,
@@ -249,6 +250,7 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
   }
 
   items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
+  items.push({"RSS Reader", UIIcon::Opds, HomeMenuAction::RssReader});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
 }
@@ -278,6 +280,7 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
   }
 
   items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
+  items.push({"RSS Reader", UIIcon::Opds, HomeMenuAction::RssReader});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   return items;
 }
@@ -1467,6 +1470,9 @@ void HomeActivity::loop() {
           case HomeMenuAction::FishPet:
             activityManager.goToFishPet();
             break;
+          case HomeMenuAction::RssReader:
+            activityManager.goToRssReader();
+            break;
           case HomeMenuAction::ReadingStats:
             onReadingStatsOpen();
             break;
@@ -1713,6 +1719,9 @@ void HomeActivity::loop() {
         break;
       case HomeMenuAction::FishPet:
         activityManager.goToFishPet();
+        break;
+      case HomeMenuAction::RssReader:
+        activityManager.goToRssReader();
         break;
       case HomeMenuAction::ReadingStats:
         onReadingStatsOpen();

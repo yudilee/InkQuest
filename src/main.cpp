@@ -1835,6 +1835,10 @@ void setup() {
       case NetworkBootTarget::PLUGINS:
         launched = activityManager.goToPlugins(true);
         break;
+      case NetworkBootTarget::RSS:
+        activityManager.goToRssReader(true);
+        launched = true;
+        break;
       case NetworkBootTarget::KOREADER_SYNC:
         launched = startGlobalSyncProgress(true, decodeKOReaderSyncOrientation(snapshotPayload));
         break;
