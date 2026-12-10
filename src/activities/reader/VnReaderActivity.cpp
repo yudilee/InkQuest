@@ -25,7 +25,7 @@ constexpr uint32_t kSaveVersionV2 = 2;
 constexpr size_t kSnippetBytes = 48;
 constexpr size_t kV2HeaderBytes = 20 + kSnippetBytes;  // magic(4)+ver(4)+pc(4)+frame(4)+page(4)+snippet(48)
 constexpr size_t kMaxHistoryBytes = 4096;
-constexpr int kSlotCount = 4;
+constexpr int kSlotCount = vnthumb::kSlotCount;
 constexpr int kHintBarH = 34;
 
 void writeU32(uint8_t* dst, uint32_t v) {
@@ -315,6 +315,18 @@ void VnReaderActivity::onEnter() {
 
   APP_STATE.openEpubPath = packPath_;
   APP_STATE.saveToFile();
+
+  {
+    HalFile cfg;
+    if (Storage.openFileForRead("VN1", "/.crosspoint/vn1.cfg", cfg)) {
+      uint8_t buf[6];
+      if (cfg.read(buf, sizeof(buf)) == sizeof(buf) && std::memcmp(buf, "V1C\x01", 4) == 0) {
+        grayEnabled_ = buf[4] != 0;
+        statusBar_ = buf[5] != 0;
+      }
+      cfg.close();
+    }
+  }
 
   vm_ = std::make_unique<vnp::VM>(*pack_);
   vm_->setVarCount(pack_->maxVarCount());
@@ -610,6 +622,7 @@ void VnReaderActivity::openStartMenu() {
 }
 
 void VnReaderActivity::openMainMenu() {
+  vnthumb::capture(renderer, pendingThumb_);
   mode_ = UiMode::kMenu;
   returnMode_ = UiMode::kStory;
   overlayCursor_ = 0;
@@ -642,28 +655,23 @@ void VnReaderActivity::openMainMenu() {
 void VnReaderActivity::openSlotMenu(UiMode returnTo) {
   returnMode_ = returnTo;
   mode_ = UiMode::kSlotMenu;
+  slotSaveMode_ = (returnTo != UiMode::kStartMenu);
   overlayCursor_ = 0;
   overlayItems_.clear();
   overlaySelectable_.clear();
   overlayActions_.clear();
+  slotThumbs_.resize(kSlotCount);
 
-  if (returnTo != UiMode::kStartMenu) {
-    for (int slot = 1; slot <= kSlotCount; ++slot) {
-      std::string snip;
-      if (readSlotSnippet(slot, &snip)) {
-        overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (" + utf8Truncate(snip, 26) + ")");
-      } else {
-        overlayItems_.push_back("Save Slot " + std::to_string(slot) + " (empty)");
-      }
-      overlaySelectable_.push_back(true);
-    }
-  }
   for (int slot = 1; slot <= kSlotCount; ++slot) {
     std::string snip;
     const bool has = readSlotSnippet(slot, &snip);
-    overlayItems_.push_back(std::string(has ? "Load Slot " : "[x] Load Slot ") + std::to_string(slot) + " (" +
-                            (has ? utf8Truncate(snip, 26) : "empty") + ")");
-    overlaySelectable_.push_back(has);
+    overlayItems_.push_back(has ? snip : "");
+    overlaySelectable_.push_back(slotSaveMode_ || has);
+    if (has) {
+      vnthumb::load(slotPath(slot) + ".thm", slotThumbs_[static_cast<size_t>(slot - 1)]);
+    } else {
+      slotThumbs_[static_cast<size_t>(slot - 1)] = vnthumb::Thumb{};
+    }
   }
 }
 
@@ -737,6 +745,8 @@ void VnReaderActivity::openBacklog(UiMode returnTo) {
 }
 
 void VnReaderActivity::closeOverlayToStory() {
+  slotThumbs_.clear();
+  slotThumbs_.shrink_to_fit();
   mode_ = UiMode::kStory;
   paintedAsset_ = -2;
   requestUpdate(true);
@@ -803,14 +813,23 @@ void VnReaderActivity::loop() {
       requestUpdate(true);
       return;
     }
-    if (n > 0 && (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Left) ||
-                  mappedInput.wasReleased(B::PageBack))) {
+    if (n > 0 && mappedInput.wasReleased(B::Left)) {
+      galleryIdx_ = (galleryIdx_ - 10 + n * 10) % n;
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && mappedInput.wasReleased(B::Right)) {
+      galleryIdx_ = (galleryIdx_ + 10) % n;
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack))) {
       galleryIdx_ = (galleryIdx_ - 1 + n) % n;
       requestUpdate(true);
       return;
     }
-    if (n > 0 && (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
-                  mappedInput.wasReleased(B::PageForward) || mappedInput.wasReleased(B::Confirm))) {
+    if (n > 0 && (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward) ||
+                  mappedInput.wasReleased(B::Confirm))) {
       galleryIdx_ = (galleryIdx_ + 1) % n;
       requestUpdate(true);
       return;
@@ -821,6 +840,15 @@ void VnReaderActivity::loop() {
   // ---- Modal list overlays (Start Menu, Menu, Slots, Chapters, Font) -------
   if (mode_ != UiMode::kStory) {
     const int n = static_cast<int>(overlayItems_.size());
+    if (mode_ == UiMode::kSlotMenu && returnMode_ != UiMode::kStartMenu && mappedInput.wasReleased(B::Left)) {
+      slotSaveMode_ = !slotSaveMode_;
+      for (int i = 0; i < n; ++i) {
+        overlaySelectable_[static_cast<size_t>(i)] =
+            slotSaveMode_ || !overlayItems_[static_cast<size_t>(i)].empty();
+      }
+      requestUpdate(true);
+      return;
+    }
     if (mappedInput.wasReleased(B::Back)) {
       if (mode_ == UiMode::kStartMenu) {
         finish();
@@ -835,7 +863,17 @@ void VnReaderActivity::loop() {
       }
       return;
     }
-    if (n > 0 && (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Left) ||
+    if (mode_ == UiMode::kSlotMenu && returnMode_ != UiMode::kStartMenu && mappedInput.wasReleased(B::Left)) {
+      slotSaveMode_ = !slotSaveMode_;
+      for (int i = 0; i < n; ++i) {
+        overlaySelectable_[static_cast<size_t>(i)] =
+            slotSaveMode_ || !overlayItems_[static_cast<size_t>(i)].empty();
+      }
+      requestUpdate(true);
+      return;
+    }
+    if (n > 0 && (mappedInput.wasReleased(B::Up) ||
+                  (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::Left)) ||
                   mappedInput.wasReleased(B::PageBack))) {
       for (int s = 0; s < n; ++s) {
         overlayCursor_ = (overlayCursor_ - 1 + n) % n;
@@ -898,7 +936,7 @@ void VnReaderActivity::loop() {
           case kActGallery:
             if (pack_ && pack_->assetCount() > 0) {
               returnMode_ = curMode;
-              galleryIdx_ = 0;
+              if (galleryIdx_ < 0 || galleryIdx_ >= static_cast<int>(pack_->assetCount())) galleryIdx_ = 0;
               paintedGalleryIdx_ = -2;
               mode_ = UiMode::kGallery;
               requestUpdate(true);
@@ -906,6 +944,7 @@ void VnReaderActivity::loop() {
             break;
           case kActQuickSave: {
             const bool ok = saveToFile(slotPath(1));
+            if (ok) vnthumb::save(slotPath(1) + ".thm", pendingThumb_);
             toast_ = ok ? "Quick Saved Slot 1" : "Save failed";
             closeOverlayToStory();
             break;
@@ -947,6 +986,15 @@ void VnReaderActivity::loop() {
         } else if (overlayCursor_ == 3) {
           statusBar_ = !statusBar_;
         }
+        {
+          HalFile cfg;
+          if (Storage.openFileForWrite("VN1", "/.crosspoint/vn1.cfg", cfg)) {
+            const uint8_t buf[6] = {'V', '1', 'C', 1, static_cast<uint8_t>(grayEnabled_ ? 1 : 0),
+                                    static_cast<uint8_t>(statusBar_ ? 1 : 0)};
+            cfg.write(buf, sizeof(buf));
+            cfg.close();
+          }
+        }
         layoutPages();
         if (page_ * linesPerPage_ >= lines_.size() && !lines_.empty()) {
           page_ = (lines_.size() - 1) / linesPerPage_;
@@ -957,14 +1005,13 @@ void VnReaderActivity::loop() {
       }
 
       if (mode_ == UiMode::kSlotMenu) {
-        const bool loadOnly = (returnMode_ == UiMode::kStartMenu);
-        if (!loadOnly && overlayCursor_ < kSlotCount) {
-          const int slot = overlayCursor_ + 1;
+        const int slot = overlayCursor_ + 1;
+        if (slotSaveMode_) {
           const bool ok = saveToFile(slotPath(slot));
+          if (ok) vnthumb::save(slotPath(slot) + ".thm", pendingThumb_);
           toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
           closeOverlayToStory();
         } else {
-          const int slot = loadOnly ? (overlayCursor_ + 1) : ((overlayCursor_ - kSlotCount) + 1);
           if (loadFromFile(slotPath(slot), true)) {
             toast_ = "Loaded Slot " + std::to_string(slot);
             closeOverlayToStory();
@@ -1444,7 +1491,7 @@ void VnReaderActivity::paintGallery() {
   std::snprintf(badge, sizeof(badge), "CG %d / %d", galleryIdx_ + 1, n);
   renderer.fillRect(12, 12, 130, 26, true);
   renderer.drawText(UI_10_FONT_ID, 22, 17, badge, false, EpdFontFamily::BOLD);
-  drawButtonBar("Back", "Next", "Prev", "Next");
+  drawButtonBar("Back", "Next", "-10", "+10");
 
   if (useGray && galleryIdx_ != paintedGalleryIdx_) {
     std::vector<uint8_t> p0Cache;
@@ -1488,12 +1535,89 @@ void VnReaderActivity::paintGallery() {
     }
     renderer.fillRect(12, 12, 130, 26, true);
     renderer.drawText(UI_10_FONT_ID, 22, 17, badge, false, EpdFontFamily::BOLD);
-    drawButtonBar("Back", "Next", "Prev", "Next");
+    drawButtonBar("Back", "Next", "-10", "+10");
     renderer.cleanupGrayscaleWithFrameBuffer();
   } else {
     renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   }
   paintedGalleryIdx_ = galleryIdx_;
+}
+
+void VnReaderActivity::paintSlotMenu() {
+  const int W = renderer.getScreenWidth();
+  const int H = renderer.getScreenHeight();
+  const bool isLandscape = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise);
+  const int rightMargin = isLandscape ? 58 : 20;
+  const int bottomReserve = isLandscape ? 8 : kHintBarH;
+  const int marginX = 20;
+  const int cols = isLandscape ? 2 : 1;
+  const int rows = isLandscape ? 2 : 3;
+  const int perPage = cols * rows;
+  const int totalPages = (kSlotCount + perPage - 1) / perPage;
+  const int pageIdx = std::max(0, std::min(totalPages - 1, overlayCursor_ / perPage));
+  const int startSlot = pageIdx * perPage;
+
+  renderer.clearScreen(0xFF);
+  char hdr[64];
+  std::snprintf(hdr, sizeof(hdr), "%s Slots (Page %d/%d)", slotSaveMode_ ? "Save" : "Load", pageIdx + 1, totalPages);
+  renderer.drawText(UI_12_FONT_ID, marginX, 10, hdr, true, EpdFontFamily::BOLD);
+  renderer.fillRect(marginX, 36, W - marginX - rightMargin, 2, true);
+
+  const int availW = W - marginX - rightMargin;
+  const int availH = H - bottomReserve - 46;
+  const int gapX = 12;
+  const int gapY = 10;
+  const int cardW = (availW - (cols - 1) * gapX) / cols;
+  const int cardH = (availH - (rows - 1) * gapY) / rows;
+
+  for (int i = 0; i < perPage && startSlot + i < kSlotCount; ++i) {
+    const int idx = startSlot + i;
+    const int col = i % cols;
+    const int row = i / cols;
+    const int cx = marginX + col * (cardW + gapX);
+    const int cy = 44 + row * (cardH + gapY);
+    const bool sel = (idx == overlayCursor_);
+    const std::string& snip = overlayItems_[static_cast<size_t>(idx)];
+    const bool has = !snip.empty();
+
+    if (sel) {
+      renderer.fillRect(cx, cy, cardW, cardH, true);
+    } else {
+      renderer.drawRect(cx, cy, cardW, cardH, true);
+    }
+    const bool fg = !sel;
+
+    const int thumbW = isLandscape ? 120 : 72;
+    const int thumbH = isLandscape ? 72 : 120;
+    const int tx = cx + 10;
+    const int ty = cy + std::max(8, (cardH - thumbH) / 2);
+    if (static_cast<size_t>(idx) < slotThumbs_.size() && slotThumbs_[static_cast<size_t>(idx)].w > 0) {
+      vnthumb::draw(renderer, tx, ty, slotThumbs_[static_cast<size_t>(idx)], sel);
+    } else {
+      renderer.drawRect(tx, ty, thumbW, thumbH, fg);
+      renderer.drawText(UI_10_FONT_ID, tx + 10, ty + thumbH / 2 - 7, has ? "Saved" : "Empty", fg);
+    }
+
+    const int infoX = tx + thumbW + 12;
+    const int infoW = std::max(40, cx + cardW - infoX - 10);
+    char label[32];
+    std::snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
+    renderer.drawText(UI_10_FONT_ID, infoX, cy + 10, label, fg, EpdFontFamily::BOLD);
+
+    std::vector<std::string> snipLines;
+    wrapTextLines(has ? snip : std::string("(empty slot)"), UI_10_FONT_ID, infoW, snipLines);
+    const int lineH = std::max(14, renderer.getLineHeight(UI_10_FONT_ID) + 2);
+    int ly = cy + 32;
+    for (size_t li = 0; li < snipLines.size() && ly + lineH <= cy + cardH - 6; ++li) {
+      renderer.drawText(UI_10_FONT_ID, infoX, ly, snipLines[li].c_str(), fg);
+      ly += lineH;
+    }
+  }
+
+  clearHintStrip(W, H);
+  drawButtonBar("Back", slotSaveMode_ ? "Save" : "Load",
+                returnMode_ != UiMode::kStartMenu ? (slotSaveMode_ ? "-> Load" : "-> Save") : "Prev", "Next");
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 
 void VnReaderActivity::render(RenderLock&&) {
@@ -1518,7 +1642,7 @@ void VnReaderActivity::render(RenderLock&&) {
     return;
   }
   if (mode_ == UiMode::kSlotMenu) {
-    paintOverlayList("Save / Load Slots", "Back", "Select", "Up", "Down");
+    paintSlotMenu();
     return;
   }
   if (mode_ == UiMode::kChapterMenu) {

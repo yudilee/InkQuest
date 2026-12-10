@@ -28,7 +28,7 @@ constexpr int kBarHeight = 14;
 constexpr int kMaxTextRefreshes = 6;
 constexpr size_t kMaxHistoryBytes = 4096;
 constexpr size_t kMaxAchievements = 128;
-constexpr int kSlotCount = 4;
+constexpr int kSlotCount = vnthumb::kSlotCount;
 constexpr const char* kLogPath = "/vn.log";
 
 constexpr int kKbdCols = 6;
@@ -323,6 +323,7 @@ void VnReader2Activity::openStartMenu() {
 }
 
 void VnReader2Activity::openInGameMenu() {
+  vnthumb::capture(renderer, pendingThumb_);
   returnMode_ = UiMode::kStory;
   mode_ = UiMode::kInGameMenu;
   options_.clear();
@@ -333,6 +334,10 @@ void VnReader2Activity::openInGameMenu() {
     options_.push_back("Show Stats");
     selectable_.push_back(true);
   }
+  options_.push_back("Quick Save (Slot 1)");
+  selectable_.push_back(true);
+  options_.push_back(autoSkip_ ? "Auto-Skip: On" : "Auto-Skip: Off");
+  selectable_.push_back(true);
   options_.push_back("Save / Load Slots");
   selectable_.push_back(true);
   options_.push_back("Dialogue Backlog");
@@ -388,27 +393,27 @@ void VnReader2Activity::openFontMenu(UiMode returnTo) {
 void VnReader2Activity::openSlotMenu(UiMode returnTo) {
   returnMode_ = returnTo;
   mode_ = UiMode::kSlotMenu;
+  const bool canSave = vm_ && storyStarted_ && !storyFinished_ && !vm_->inStats() && !vm_->hasInput();
+  slotSaveMode_ = (returnTo != UiMode::kStartMenu) && canSave;
   options_.clear();
   selectable_.clear();
-  const bool canSave = vm_ && storyStarted_ && !storyFinished_ && !vm_->inStats() && !vm_->hasInput();
+  slotThumbs_.resize(kSlotCount);
   for (int s = 1; s <= kSlotCount; ++s) {
     const std::string sp = slotPathFor(path_, s);
     std::string scene;
     const bool ok = Storage.exists(sp.c_str()) && saveUsable(sp, &scene);
-    const std::string tag = ok ? (scene.empty() ? "saved" : scene) : "empty";
-    options_.push_back("Save Slot " + std::to_string(s) + " (" + tag + ")");
-    selectable_.push_back(canSave);
-  }
-  for (int s = 1; s <= kSlotCount; ++s) {
-    const std::string sp = slotPathFor(path_, s);
-    std::string scene;
-    const bool ok = Storage.exists(sp.c_str()) && saveUsable(sp, &scene);
-    const std::string tag = ok ? (scene.empty() ? "saved" : scene) : "empty";
-    options_.push_back("Load Slot " + std::to_string(s) + " (" + tag + ")");
-    selectable_.push_back(ok);
+    options_.push_back(ok ? (scene.empty() ? "Saved game" : scene) : "");
+    selectable_.push_back(slotSaveMode_ || ok);
+    if (ok) {
+      vnthumb::load(sp + ".thm", slotThumbs_[static_cast<size_t>(s - 1)]);
+    } else {
+      slotThumbs_[static_cast<size_t>(s - 1)] = vnthumb::Thumb{};
+    }
   }
   choiceIndex_ = 0;
-  while (choiceIndex_ < int(selectable_.size()) && !selectable_[size_t(choiceIndex_)]) ++choiceIndex_;
+  if (!slotSaveMode_) {
+    while (choiceIndex_ < int(selectable_.size()) && !selectable_[size_t(choiceIndex_)]) ++choiceIndex_;
+  }
   if (choiceIndex_ >= int(options_.size())) choiceIndex_ = 0;
   choiceScroll_ = 0;
   layoutText("");
@@ -795,6 +800,8 @@ void VnReader2Activity::loop() {
   // ---- Overlay Menus (In-Game Menu, Font Panel, Save/Load Slots) ----------
   if (mode_ == UiMode::kInGameMenu || mode_ == UiMode::kFontMenu || mode_ == UiMode::kSlotMenu) {
     if (mappedInput.wasReleased(B::Back)) {
+      slotThumbs_.clear();
+      slotThumbs_.shrink_to_fit();
       if (mode_ == UiMode::kInGameMenu) {
         mode_ = UiMode::kStory;
         applyScreen(false);
@@ -804,9 +811,20 @@ void VnReader2Activity::loop() {
       requestUpdate(true);
       return;
     }
+    const bool canSave = vm_ && storyStarted_ && !storyFinished_ && !vm_->inStats() && !vm_->hasInput();
+    if (mode_ == UiMode::kSlotMenu && returnMode_ != UiMode::kStartMenu && canSave &&
+        mappedInput.wasReleased(B::Left)) {
+      slotSaveMode_ = !slotSaveMode_;
+      for (size_t i = 0; i < options_.size(); ++i) {
+        selectable_[i] = slotSaveMode_ || !options_[i].empty();
+      }
+      requestUpdate(true);
+      return;
+    }
     const bool down = mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
                       mappedInput.wasReleased(B::PageForward);
-    const bool up = mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Left) ||
+    const bool up = mappedInput.wasReleased(B::Up) ||
+                    (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::Left)) ||
                     mappedInput.wasReleased(B::PageBack);
     if ((down || up) && !options_.empty()) {
       const int n = int(options_.size());
@@ -837,6 +855,20 @@ void VnReader2Activity::loop() {
             mode_ = UiMode::kStats;
             if (!pumpStory(&err)) paintMessage("Stats error", err);
           }
+          requestUpdate(true);
+        } else if (picked == "Quick Save (Slot 1)") {
+          const std::string sp = slotPathFor(path_, 1);
+          const bool ok = saveToFile(sp);
+          if (ok) vnthumb::save(sp + ".thm", pendingThumb_);
+          toast_ = ok ? "Quick Saved Slot 1" : "Save failed";
+          mode_ = UiMode::kStory;
+          applyScreen(false);
+          requestUpdate(true);
+        } else if (picked.rfind("Auto-Skip:", 0) == 0) {
+          autoSkip_ = !autoSkip_;
+          lastAutoSkipAt_ = millis();
+          mode_ = UiMode::kStory;
+          applyScreen(false);
           requestUpdate(true);
         } else if (picked == "Save / Load Slots") {
           openSlotMenu(UiMode::kInGameMenu);
@@ -878,17 +910,22 @@ void VnReader2Activity::loop() {
       }
       if (mode_ == UiMode::kSlotMenu) {
         if (choiceIndex_ >= int(selectable_.size()) || !selectable_[size_t(choiceIndex_)]) return;
-        if (choiceIndex_ < kSlotCount) {
-          const int slot = choiceIndex_ + 1;
-          const bool ok = saveToFile(slotPathFor(path_, slot));
+        const int slot = choiceIndex_ + 1;
+        const std::string sp = slotPathFor(path_, slot);
+        if (slotSaveMode_) {
+          const bool ok = saveToFile(sp);
+          if (ok) vnthumb::save(sp + ".thm", pendingThumb_);
           toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
+          slotThumbs_.clear();
+          slotThumbs_.shrink_to_fit();
           mode_ = UiMode::kStory;
           applyScreen(false);
           requestUpdate(true);
         } else {
-          const int slot = (choiceIndex_ - kSlotCount) + 1;
           std::string err;
-          if (!resumeStory(slotPathFor(path_, slot), &err)) {
+          slotThumbs_.clear();
+          slotThumbs_.shrink_to_fit();
+          if (!resumeStory(sp, &err)) {
             toast_ = "Load failed";
             openSlotMenu(returnMode_);
           } else {
@@ -981,6 +1018,38 @@ void VnReader2Activity::loop() {
       requestUpdate(true);
     }
     return;
+  }
+
+  // ---- Auto-Skip (Fast-Forward) -------------------------------------------
+  if (autoSkip_) {
+    const bool atChoice = !options_.empty() && (page_ + 1 >= pageCount_);
+    if (storyFinished_ || atChoice || (vm_ && vm_->hasInput())) {
+      autoSkip_ = false;
+    } else if (mappedInput.wasReleased(B::Back) || mappedInput.wasReleased(B::Left) ||
+               mappedInput.wasReleased(B::Right) || mappedInput.wasReleased(B::Up) ||
+               mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageBack) ||
+               mappedInput.wasReleased(B::PageForward) || mappedInput.wasReleased(B::Confirm)) {
+      autoSkip_ = false;
+      requestUpdate();
+      return;
+    } else if (millis() - lastAutoSkipAt_ >= 1200) {
+      lastAutoSkipAt_ = millis();
+      if (page_ + 1 < pageCount_) {
+        ++page_;
+        requestUpdate();
+      } else {
+        std::string err;
+        if (!pumpStory(&err)) {
+          logLine("step failed: " + err);
+          storyFinished_ = true;
+          autoSkip_ = false;
+        } else {
+          applyScreen();
+        }
+        requestUpdate(true);
+      }
+      return;
+    }
   }
 
   // ---- Main Gameplay (kStory): 4 Front Buttons = 1-Tap Shortcuts! ---------
@@ -1563,7 +1632,78 @@ void VnReader2Activity::layoutText(const std::string& rawText) {
   choiceScroll_ = 0;
 }
 
+void VnReader2Activity::paintSlotMenu() {
+  const int W = renderer.getScreenWidth();
+  const int mx = marginX();
+  const int contentW = W - 2 * mx;
+  const int perPage = 3;
+  const int totalPages = (kSlotCount + perPage - 1) / perPage;
+  const int pageIdx = std::max(0, std::min(totalPages - 1, choiceIndex_ / perPage));
+  const int startSlot = pageIdx * perPage;
+
+  renderer.clearScreen();
+  char tag[32];
+  snprintf(tag, sizeof(tag), "%s %d/%d", slotSaveMode_ ? "Save" : "Load", pageIdx + 1, totalPages);
+  drawChrome(storyTitle(), tag);
+
+  const int topY = contentTopY(true);
+  const int botY = contentBottomY();
+  const int gapY = 10;
+  const int cardH = std::max(134, (botY - topY - (perPage - 1) * gapY) / perPage);
+
+  for (int i = 0; i < perPage && startSlot + i < kSlotCount; ++i) {
+    const int idx = startSlot + i;
+    const int cy = topY + i * (cardH + gapY);
+    const bool sel = (idx == choiceIndex_);
+    const std::string& scene = (size_t(idx) < options_.size()) ? options_[size_t(idx)] : std::string();
+    const bool has = !scene.empty();
+
+    if (sel) {
+      renderer.fillRect(mx, cy, contentW, cardH, true);
+    } else {
+      renderer.drawRect(mx, cy, contentW, cardH, 1, true);
+    }
+    const bool fg = !sel;
+
+    const int thumbW = 72;
+    const int thumbH = 120;
+    const int tx = mx + 10;
+    const int ty = cy + std::max(6, (cardH - thumbH) / 2);
+    if (size_t(idx) < slotThumbs_.size() && slotThumbs_[size_t(idx)].w > 0) {
+      vnthumb::draw(renderer, tx, ty, slotThumbs_[size_t(idx)], sel);
+    } else {
+      renderer.drawRect(tx, ty, thumbW, thumbH, fg);
+      renderer.drawText(UI_10_FONT_ID, tx + 10, ty + thumbH / 2 - 7, has ? "Saved" : "Empty", fg);
+    }
+
+    const int infoX = tx + thumbW + 14;
+    const int infoW = std::max(40, mx + contentW - infoX - 10);
+    char label[32];
+    snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
+    renderer.drawText(UI_10_FONT_ID, infoX, cy + 12, label, fg, EpdFontFamily::BOLD);
+
+    const std::string desc = has ? ("Scene: " + scene) : "(empty slot)";
+    int ly = cy + 38;
+    const int lh = std::max(16, renderer.getLineHeight(UI_10_FONT_ID) + 2);
+    for (const auto& line : wrapPlain(desc, infoW, UI_10_FONT_ID)) {
+      if (ly + lh > cy + cardH - 8) break;
+      renderer.drawText(UI_10_FONT_ID, infoX, ly, line.c_str(), fg);
+      ly += lh;
+    }
+  }
+
+  const bool canSave = vm_ && storyStarted_ && !storyFinished_ && !vm_->inStats() && !vm_->hasInput();
+  drawButtonBar("Back", slotSaveMode_ ? "Save" : "Load",
+                (returnMode_ != UiMode::kStartMenu && canSave) ? (slotSaveMode_ ? "-> Load" : "-> Save") : "Prev",
+                "Next");
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+}
+
 void VnReader2Activity::paint(bool full) {
+  if (mode_ == UiMode::kSlotMenu) {
+    paintSlotMenu();
+    return;
+  }
   const int fontId = SETTINGS.getReaderFontId();
   const int lh = lineHeight();
   const int screenW = renderer.getScreenWidth();

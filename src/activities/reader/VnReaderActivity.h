@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "vn/VnSlotThumb.h"
 #include "vn/v1/VnHalSource.h"
 #include "vn/v1/VnPack.h"
 #include "vn/v1/VnVm.h"
@@ -65,10 +66,13 @@ class VnReaderActivity final : public Activity {
   bool grayEnabled_ = true;
   bool statusBar_ = false;
   bool autoSkip_ = false;
+  bool slotSaveMode_ = false;
   unsigned long lastAutoSkipAt_ = 0;
   int textRefreshes_ = 0;
   int galleryIdx_ = 0;
   int paintedGalleryIdx_ = -2;
+  vnthumb::Thumb pendingThumb_;
+  std::vector<vnthumb::Thumb> slotThumbs_;
   bool storyStarted_ = false;
   bool paintedStartArt_ = false;
 
@@ -122,6 +126,7 @@ class VnReaderActivity final : public Activity {
                         const char* bPrev, const char* bNext);
   void paintBacklog();
   void paintGallery();
+  void paintSlotMenu();
 
   void logf(const char* fmt, ...);
   void flushLog();

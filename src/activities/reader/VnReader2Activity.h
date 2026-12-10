@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "vn/VnSlotThumb.h"
 #include "vn/v2/CsVm.h"
 #include "vn/v2/HalSource2.h"
 #include "vn/v2/VnPack2.h"
@@ -71,6 +72,7 @@ class VnReader2Activity final : public Activity {
   void openBacklog(UiMode returnTo);
   void openAchievements(UiMode returnTo);
   void returnFromOverlay();
+  void paintSlotMenu();
 
   bool pumpStory(std::string* err);
   void applyScreen(bool autosave = true);
@@ -159,4 +161,9 @@ class VnReader2Activity final : public Activity {
 
   bool storyStarted_ = false;
   bool storyFinished_ = false;
+  bool autoSkip_ = false;
+  bool slotSaveMode_ = false;
+  unsigned long lastAutoSkipAt_ = 0;
+  vnthumb::Thumb pendingThumb_;
+  std::vector<vnthumb::Thumb> slotThumbs_;
 };
