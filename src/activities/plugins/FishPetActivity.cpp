@@ -19,6 +19,17 @@ constexpr int kTankY = 82;
 constexpr int kTankW = 440;
 constexpr int kTankH = 380;
 
+const char* foodName(uint8_t t) {
+  switch (t % 3) {
+    case 0:
+      return "Pellets";
+    case 1:
+      return "Bloodworms";
+    default:
+      return "Vitamins";
+  }
+}
+
 const char* stageName(uint8_t stage) {
   switch (stage) {
     case 0:
@@ -132,13 +143,17 @@ void FishPetActivity::loop() {
     return;
   }
   if (mappedInput.wasReleased(B::Confirm)) {
-    // Feed
-    pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + 25));
-    pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 5));
-    pet_.carePoints += 2;
-    foodX_ = std::max(kTankX + 40, std::min(kTankX + kTankW - 40, fishX_ + (fishVx_ > 0 ? 35 : -35)));
+    // Feed selected treat
+    const int addH = (foodType_ == 0) ? 25 : (foodType_ == 1 ? 18 : 12);
+    const int addHap = (foodType_ == 1) ? 15 : 6;
+    const int addCln = (foodType_ == 2) ? 10 : 0;
+    pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + addH));
+    pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + addHap));
+    pet_.clean = static_cast<uint8_t>(std::min(100, int(pet_.clean) + addCln));
+    pet_.carePoints += (foodType_ == 2) ? 3 : 2;
+    foodX_ = std::max(kTankX + 44, std::min(kTankX + kTankW - 44, fishX_ + (fishVx_ > 0 ? 40 : -40)));
     foodY_ = kTankY + 34;
-    statusMsg_ = "Yum! Fed fish";
+    statusMsg_ = std::string("Fed ") + foodName(foodType_) + "!";
     statusUntil_ = now + 2000;
     checkEvolution();
     saveState();
@@ -157,13 +172,14 @@ void FishPetActivity::loop() {
     return;
   }
   if (mappedInput.wasReleased(B::Right)) {
-    // Play / tap glass
+    // Play: drop pearl toy for fish to chase
     pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 25));
     if (pet_.hunger > 5) pet_.hunger -= 3;
     pet_.carePoints += 2;
     heartFrames_ = 4;
-    fishVx_ = -fishVx_;
-    statusMsg_ = "Fish is happy!";
+    toyX_ = (fishX_ < kTankX + kTankW / 2) ? (kTankX + kTankW - 90) : (kTankX + 90);
+    toyY_ = kTankY + 110;
+    statusMsg_ = "Playing with pearl!";
     statusUntil_ = now + 2000;
     checkEvolution();
     saveState();
@@ -171,9 +187,11 @@ void FishPetActivity::loop() {
     return;
   }
   if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Down)) {
-    // Gentle status refresh / tap
-    statusMsg_ = std::string(stageName(pet_.stage)) + " • Care " + std::to_string(pet_.carePoints);
-    statusUntil_ = now + 2000;
+    // Cycle treat type
+    const int dir = mappedInput.wasReleased(B::Down) ? 1 : 2;
+    foodType_ = static_cast<uint8_t>((foodType_ + dir) % 3);
+    statusMsg_ = std::string("Treat: ") + foodName(foodType_);
+    statusUntil_ = now + 1800;
     requestUpdate();
     return;
   }
@@ -194,12 +212,22 @@ void FishPetActivity::loop() {
         fishVx_ = (foodX_ >= fishX_) ? 16 : -16;
         fishX_ += fishVx_;
         foodY_ += 12;
-        if (std::abs(fishX_ - foodX_) < 24 && std::abs(fishY_ - foodY_) < 30) {
+        if (std::abs(fishX_ - foodX_) < 26 && std::abs(fishY_ - foodY_) < 30) {
           foodX_ = -1;
           foodY_ = -1;
-        } else if (foodY_ > kTankY + kTankH - 28) {
+        } else if (foodY_ > kTankY + kTankH - 36) {
           foodX_ = -1;
           foodY_ = -1;
+        }
+      } else if (toyX_ >= 0) {
+        fishVx_ = (toyX_ >= fishX_) ? 16 : -16;
+        fishVy_ = (toyY_ >= fishY_) ? 10 : -10;
+        fishX_ += fishVx_;
+        fishY_ += fishVy_;
+        if (std::abs(fishX_ - toyX_) < 28 && std::abs(fishY_ - toyY_) < 28) {
+          toyX_ = -1;
+          toyY_ = -1;
+          heartFrames_ = 3;
         }
       } else {
         fishX_ += fishVx_;
@@ -348,42 +376,63 @@ void FishPetActivity::render(RenderLock&&) {
   renderer.drawText(UI_10_FONT_ID, W - 20 - stW, 38, st, true, EpdFontFamily::BOLD);
   renderer.fillRect(20, 70, W - 40, 2, true);
 
-  // Tank double border
-  renderer.drawRect(kTankX, kTankY, kTankW, kTankH, 2, true);
-  renderer.drawRect(kTankX + 4, kTankY + 4, kTankW - 8, kTankH - 8, 1, true);
+  // Tank frame with sleek aquarium hood & water rim
+  renderer.fillRoundedRect(kTankX - 2, kTankY - 8, kTankW + 4, 14, 5, Color::Black);
+  renderer.drawRect(kTankX, kTankY + 4, kTankW, kTankH - 4, 2, true);
+  renderer.drawRect(kTankX + 4, kTankY + 8, kTankW - 8, kTankH - 12, 1, true);
 
-  // Water surface wave
+  // Subtle top light shimmer & water surface wave
+  for (int rx = kTankX + 60; rx < kTankX + kTankW - 60; rx += 90) {
+    renderer.drawLine(rx, kTankY + 10, rx - 14, kTankY + 52, 1, true);
+    renderer.drawLine(rx + 26, kTankY + 10, rx + 12, kTankY + 44, 1, true);
+  }
   for (int x = kTankX + 10; x < kTankX + kTankW - 18; x += 20) {
-    const int wy = kTankY + 22 + (((x / 20 + animFrame_) & 1) ? 3 : 0);
+    const int wy = kTankY + 26 + (((x / 20 + animFrame_) & 1) ? 3 : 0);
     renderer.drawLine(x, wy, x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), 1, true);
     renderer.drawLine(x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), x + 18, wy, 1, true);
   }
 
-  // Curved sandy seabed + pebbles + mini arch rock
-  renderer.fillRect(kTankX + 4, kTankY + kTankH - 22, kTankW - 8, 18, true);
-  renderer.fillRoundedRect(kTankX + 18, kTankY + kTankH - 32, 120, 18, 9, Color::Black);
-  renderer.fillRoundedRect(kTankX + kTankW - 148, kTankY + kTankH - 30, 130, 16, 8, Color::Black);
-  // Decorative cave/arch on right
-  renderer.fillRoundedRect(kTankX + kTankW - 122, kTankY + kTankH - 64, 56, 40, 18, Color::Black);
-  renderer.fillRoundedRect(kTankX + kTankW - 108, kTankY + kTankH - 48, 28, 26, 12, Color::White);
+  // Textured sandy seabed (light stippled gravel instead of heavy black bar)
+  const int sandTop = kTankY + kTankH - 32;
+  renderer.drawLine(kTankX + 4, sandTop, kTankX + 120, sandTop - 6, 2, true);
+  renderer.drawLine(kTankX + 120, sandTop - 6, kTankX + 260, sandTop + 2, 2, true);
+  renderer.drawLine(kTankX + 260, sandTop + 2, kTankX + kTankW - 4, sandTop - 5, 2, true);
+  for (int sy = sandTop + 4; sy < kTankY + kTankH - 6; sy += 5) {
+    for (int sx = kTankX + 10 + ((sy & 1) ? 4 : 0); sx < kTankX + kTankW - 10; sx += 9) {
+      renderer.fillRect(sx, sy, 2, 2, true);
+    }
+  }
+
+  // Corner air stone / sponge filter on left
+  const int airX = kTankX + 26;
+  const int airY = sandTop - 16;
+  renderer.fillRoundedRect(airX, airY, 22, 18, 4, Color::Black);
+  renderer.fillRect(airX + 8, airY - 10, 6, 10, true);
+  renderer.drawLine(airX + 11, kTankY + 8, airX + 11, airY - 10, 1, true);
+
+  // Decorative cave/arch & smooth pebbles on right
+  renderer.fillRoundedRect(kTankX + kTankW - 134, sandTop - 36, 62, 42, 20, Color::Black);
+  renderer.fillRoundedRect(kTankX + kTankW - 118, sandTop - 20, 30, 26, 12, Color::White);
+  renderer.drawRect(kTankX + kTankW - 160, sandTop - 8, 18, 12, 1, true);
+  renderer.fillRoundedRect(kTankX + 150, sandTop - 6, 16, 10, 5, Color::Black);
 
   // Leafy aquatic plants
   const int sway = (animFrame_ & 1) ? 4 : -4;
   auto drawPlant = [&](int px, int heightSegs) {
     int curX = px;
-    int curY = kTankY + kTankH - 26;
+    int curY = sandTop - 2;
     for (int seg = 0; seg < heightSegs; ++seg) {
       const int nx = px + ((seg & 1) ? sway : -sway / 2);
-      const int ny = curY - 18;
+      const int ny = curY - 19;
       renderer.drawLine(curX, curY, nx, ny, 2, true);
       const int leafDir = (seg & 1) ? 1 : -1;
-      renderer.fillRoundedRect(nx + (leafDir > 0 ? 1 : -13), ny + 4, 12, 6, 3, Color::Black);
+      renderer.fillRoundedRect(nx + (leafDir > 0 ? 2 : -15), ny + 4, 13, 6, 3, Color::Black);
       curX = nx;
       curY = ny;
     }
   };
-  drawPlant(kTankX + 44, 6);
-  drawPlant(kTankX + 68, 4);
+  drawPlant(kTankX + 66, 6);
+  drawPlant(kTankX + 92, 4);
   drawPlant(kTankX + kTankW - 44, 5);
 
   // Algae specks if tank needs cleaning
@@ -396,14 +445,20 @@ void FishPetActivity::render(RenderLock&&) {
     }
   }
 
-  // Round air bubbles
+  // Round air bubbles rising from air stone
   auto drawBubble = [&](int bx, int by, int d) {
     renderer.fillRoundedRect(bx, by, d, d, d / 2, Color::Black);
     if (d >= 6) renderer.fillRoundedRect(bx + 2, by + 2, d - 4, d - 4, (d - 4) / 2, Color::White);
   };
-  drawBubble(kTankX + 58, bubbleY_, 10);
-  drawBubble(kTankX + 74, std::max(kTankY + 30, bubbleY_ - 36), 7);
-  drawBubble(kTankX + 64, std::max(kTankY + 30, bubbleY_ - 64), 5);
+  drawBubble(airX + 6, bubbleY_, 10);
+  drawBubble(airX + 16, std::max(kTankY + 34, bubbleY_ - 38), 7);
+  drawBubble(airX + 8, std::max(kTankY + 34, bubbleY_ - 68), 5);
+
+  // Pearl toy (when playing)
+  if (toyX_ >= 0 && toyY_ >= 0) {
+    renderer.fillRoundedRect(toyX_ - 7, toyY_ - 7, 14, 14, 7, Color::Black);
+    renderer.fillRoundedRect(toyX_ - 4, toyY_ - 4, 8, 8, 4, Color::White);
+  }
 
   // Round food pellet
   if (foodX_ >= 0 && foodY_ >= 0) {
@@ -437,9 +492,10 @@ void FishPetActivity::render(RenderLock&&) {
   drawBar(barX, 532, barW, "Tank Cleanliness", pet_.clean);
   drawBar(barX, 588, barW, "Happiness", pet_.happy);
 
-  char info[64];
-  std::snprintf(info, sizeof(info), "Age: %lu min   Care Points: %lu",
-                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints));
+  char info[80];
+  std::snprintf(info, sizeof(info), "Age: %lu min   Care: %lu   Treat: %s",
+                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints),
+                foodName(foodType_));
   renderer.drawText(UI_10_FONT_ID, barX, 646, info, true);
 
   const auto labels = mappedInput.mapLabels("Exit", "Feed", "Clean", "Play");

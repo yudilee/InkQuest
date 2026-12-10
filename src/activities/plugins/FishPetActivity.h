@@ -29,6 +29,7 @@ class FishPetActivity final : public Activity {
   };
 
   PetState pet_;
+  uint8_t foodType_ = 0;  // 0=Pellets, 1=Bloodworms, 2=Vitamins
   int fishX_ = 220;
   int fishY_ = 240;
   int fishVx_ = 14;
@@ -38,6 +39,8 @@ class FishPetActivity final : public Activity {
   int fastRefreshes_ = 0;
   int foodX_ = -1;
   int foodY_ = -1;
+  int toyX_ = -1;
+  int toyY_ = -1;
   int heartFrames_ = 0;
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
