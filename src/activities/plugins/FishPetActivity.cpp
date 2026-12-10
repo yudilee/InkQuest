@@ -9,42 +9,43 @@
 #include <cstring>
 #include <ctime>
 
+#include "FishPetSprites.h"
 #include "components/UITheme.h"
 
 namespace {
 constexpr char kPetSavePath[] = "/.crosspoint/fishpet.dat";
-constexpr uint8_t kMagic[4] = {'F', 'S', 'H', '1'};
+constexpr uint8_t kMagic[4] = {'F', 'S', 'H', '2'};
 constexpr int kTankX = 20;
-constexpr int kTankY = 82;
+constexpr int kTankY = 76;
 constexpr int kTankW = 440;
-constexpr int kTankH = 380;
-
-const char* foodName(uint8_t t) {
-  switch (t % 3) {
-    case 0:
-      return "Pellets";
-    case 1:
-      return "Bloodworms";
-    default:
-      return "Vitamins";
-  }
-}
+constexpr int kTankH = 392;
+constexpr int kToolH = 44;
+constexpr int kFooterH = 32;
+constexpr int kWaterTop = kTankY + kToolH + 14;
+constexpr int kSandTop = kTankY + kTankH - kFooterH - 24;
 
 const char* stageName(uint8_t stage) {
   switch (stage) {
     case 0:
       return "Egg";
     case 1:
-      return "Fry";
+      return "Baby Fry";
     case 2:
-      return "Juvenile";
+      return "Goldfish";
     case 3:
-      return "Royal Koi";
+      return "Guppy";
     case 4:
-      return "Crown Betta";
+      return "Betta Fish";
+    case 5:
+      return "Molly";
     default:
       return "Fish";
   }
+}
+
+const char* toolName(int idx) {
+  static const char* kNames[7] = {"Feed", "Clean", "Filter", "Medicine", "Play", "Light", "Sleep"};
+  return (idx >= 0 && idx < 7) ? kNames[idx] : "Tool";
 }
 }  // namespace
 
@@ -71,31 +72,36 @@ void FishPetActivity::onExit() {
 void FishPetActivity::loadState() {
   HalFile f;
   if (!Storage.openFileForRead("FISH", kPetSavePath, f)) return;
-  uint8_t buf[24];
+  uint8_t buf[28];
   const int n = f.read(buf, sizeof(buf));
   f.close();
   if (n != sizeof(buf) || std::memcmp(buf, kMagic, 4) != 0) return;
-  pet_.stage = std::min<uint8_t>(buf[4], 4);
+  pet_.stage = std::min<uint8_t>(buf[4], 5);
   pet_.hunger = std::min<uint8_t>(buf[5], 100);
-  pet_.clean = std::min<uint8_t>(buf[6], 100);
+  pet_.algae = std::min<uint8_t>(buf[6], 100);
   pet_.happy = std::min<uint8_t>(buf[7], 100);
-  std::memcpy(&pet_.ageMinutes, buf + 8, 4);
-  std::memcpy(&pet_.carePoints, buf + 12, 4);
-  std::memcpy(&pet_.lastSavedSec, buf + 16, 8);
+  pet_.sick = buf[8] ? 1 : 0;
+  pet_.waste = std::min<uint8_t>(buf[9], 3);
+  std::memcpy(&pet_.ageMinutes, buf + 12, 4);
+  std::memcpy(&pet_.carePoints, buf + 16, 4);
+  std::memcpy(&pet_.lastSavedSec, buf + 20, 8);
 }
 
 void FishPetActivity::saveState() const {
-  uint8_t buf[24];
+  uint8_t buf[28];
+  std::memset(buf, 0, sizeof(buf));
   std::memcpy(buf, kMagic, 4);
   buf[4] = pet_.stage;
   buf[5] = pet_.hunger;
-  buf[6] = pet_.clean;
+  buf[6] = pet_.algae;
   buf[7] = pet_.happy;
-  std::memcpy(buf + 8, &pet_.ageMinutes, 4);
-  std::memcpy(buf + 12, &pet_.carePoints, 4);
+  buf[8] = pet_.sick;
+  buf[9] = pet_.waste;
+  std::memcpy(buf + 12, &pet_.ageMinutes, 4);
+  std::memcpy(buf + 16, &pet_.carePoints, 4);
   const time_t now = std::time(nullptr);
   const uint64_t sec = (now > 1700000000) ? static_cast<uint64_t>(now) : pet_.lastSavedSec;
-  std::memcpy(buf + 16, &sec, 8);
+  std::memcpy(buf + 20, &sec, 8);
 
   HalFile f;
   if (Storage.openFileForWrite("FISH", kPetSavePath, f)) {
@@ -112,26 +118,100 @@ void FishPetActivity::applyElapsed() {
   const uint32_t addMins = static_cast<uint32_t>(std::min<uint64_t>(mins, 60 * 24 * 7));
   pet_.ageMinutes += addMins;
   const uint32_t decayH = std::min<uint32_t>(80, addMins / 20);
-  const uint32_t decayC = std::min<uint32_t>(80, addMins / 30);
+  // Shrimp & snail slow down algae buildup!
+  const uint32_t addAlgae = std::min<uint32_t>(65, addMins / 45);
   pet_.hunger = (pet_.hunger > decayH) ? static_cast<uint8_t>(pet_.hunger - decayH) : 10;
-  pet_.clean = (pet_.clean > decayC) ? static_cast<uint8_t>(pet_.clean - decayC) : 15;
-  pet_.happy = (pet_.happy > decayC) ? static_cast<uint8_t>(pet_.happy - decayC) : 15;
+  pet_.algae = static_cast<uint8_t>(std::min<uint32_t>(90, pet_.algae + addAlgae));
+  pet_.happy = (pet_.happy > decayH) ? static_cast<uint8_t>(pet_.happy - decayH) : 15;
+  if (pet_.algae >= 75 || pet_.hunger <= 15) pet_.sick = 1;
+}
+
+int FishPetActivity::level() const {
+  return 1 + static_cast<int>(pet_.carePoints / 8);
 }
 
 void FishPetActivity::checkEvolution() {
-  if (pet_.stage == 0 && (pet_.carePoints >= 3 || pet_.ageMinutes >= 2)) {
+  if (pet_.stage == 0 && (pet_.carePoints >= 2 || pet_.ageMinutes >= 2)) {
     pet_.stage = 1;
-    statusMsg_ = "Your egg hatched!";
+    statusMsg_ = "Egg hatched!";
     statusUntil_ = millis() + 2500;
-  } else if (pet_.stage == 1 && (pet_.carePoints >= 10 || pet_.ageMinutes >= 60)) {
-    pet_.stage = 2;
-    statusMsg_ = "Grew into Juvenile!";
+  } else if (pet_.stage == 1 && (pet_.carePoints >= 8 || pet_.ageMinutes >= 45)) {
+    pet_.stage = 2;  // Goldfish
+    statusMsg_ = "Grew into Goldfish!";
     statusUntil_ = millis() + 2500;
-  } else if (pet_.stage == 2 && (pet_.carePoints >= 25 || pet_.ageMinutes >= 60 * 12)) {
-    pet_.stage = (pet_.clean >= 75) ? 3 : 4;
+  } else if (pet_.stage == 2 && (pet_.carePoints >= 20 || pet_.ageMinutes >= 60 * 8)) {
+    pet_.stage = (pet_.algae <= 20) ? 4 : 3;  // Betta or Guppy
     statusMsg_ = std::string("Evolved: ") + stageName(pet_.stage) + "!";
-    statusUntil_ = millis() + 3000;
+    statusUntil_ = millis() + 2500;
   }
+}
+
+void FishPetActivity::activateTool(int idx) {
+  const unsigned long now = millis();
+  switch (idx) {
+    case 0:  // Feed
+      if (sleeping_) {
+        sleeping_ = false;
+        lightOn_ = true;
+      }
+      pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + 25));
+      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 5));
+      pet_.carePoints += 2;
+      if (pet_.waste < 3 && (animFrame_ % 3 == 0)) ++pet_.waste;
+      foodX_ = std::max(kTankX + 50, std::min(kTankX + kTankW - 50, fishX_ + (fishVx_ > 0 ? 35 : -35)));
+      foodY_ = kWaterTop + 6;
+      statusMsg_ = "Feeding flakes!";
+      break;
+    case 1:  // Clean waste & algae
+      pet_.waste = 0;
+      pet_.algae = (pet_.algae > 35) ? static_cast<uint8_t>(pet_.algae - 35) : 0;
+      pet_.carePoints += 2;
+      statusMsg_ = "Cleaned waste & algae!";
+      break;
+    case 2:  // Filter / water change
+      pet_.algae = (pet_.algae > 25) ? static_cast<uint8_t>(pet_.algae - 25) : 0;
+      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 10));
+      pet_.carePoints += 1;
+      statusMsg_ = "Fresh water filtered!";
+      break;
+    case 3:  // Medicine
+      if (pet_.sick) {
+        pet_.sick = 0;
+        pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 20));
+        pet_.carePoints += 3;
+        statusMsg_ = "Fish feels better!";
+      } else {
+        pet_.carePoints += 1;
+        statusMsg_ = "Fish is healthy!";
+      }
+      break;
+    case 4:  // Play / Heart
+      if (sleeping_) {
+        sleeping_ = false;
+        lightOn_ = true;
+      }
+      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 22));
+      if (pet_.hunger > 5) pet_.hunger -= 3;
+      pet_.carePoints += 2;
+      heartFrames_ = 4;
+      fishVx_ = -fishVx_;
+      statusMsg_ = "Happy heart!";
+      break;
+    case 5:  // Light toggle
+      lightOn_ = !lightOn_;
+      statusMsg_ = lightOn_ ? "Tank light ON" : "Tank light OFF";
+      break;
+    case 6:  // Sleep toggle
+      sleeping_ = !sleeping_;
+      if (sleeping_) lightOn_ = false;
+      else lightOn_ = true;
+      statusMsg_ = sleeping_ ? "Fish sleeping (Zzz)" : "Good morning!";
+      break;
+  }
+  statusUntil_ = now + 2000;
+  checkEvolution();
+  saveState();
+  requestUpdate(idx == 1 || idx == 5);
 }
 
 void FishPetActivity::loop() {
@@ -142,57 +222,20 @@ void FishPetActivity::loop() {
     finish();
     return;
   }
+  if (mappedInput.wasReleased(B::Left) || mappedInput.wasReleased(B::Up) ||
+      mappedInput.wasReleased(B::PageBack)) {
+    toolIdx_ = (toolIdx_ + 6) % 7;
+    requestUpdate();
+    return;
+  }
+  if (mappedInput.wasReleased(B::Right) || mappedInput.wasReleased(B::Down) ||
+      mappedInput.wasReleased(B::PageForward)) {
+    toolIdx_ = (toolIdx_ + 1) % 7;
+    requestUpdate();
+    return;
+  }
   if (mappedInput.wasReleased(B::Confirm)) {
-    // Feed selected treat
-    const int addH = (foodType_ == 0) ? 25 : (foodType_ == 1 ? 18 : 12);
-    const int addHap = (foodType_ == 1) ? 15 : 6;
-    const int addCln = (foodType_ == 2) ? 10 : 0;
-    pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + addH));
-    pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + addHap));
-    pet_.clean = static_cast<uint8_t>(std::min(100, int(pet_.clean) + addCln));
-    pet_.carePoints += (foodType_ == 2) ? 3 : 2;
-    foodX_ = std::max(kTankX + 44, std::min(kTankX + kTankW - 44, fishX_ + (fishVx_ > 0 ? 40 : -40)));
-    foodY_ = kTankY + 34;
-    statusMsg_ = std::string("Fed ") + foodName(foodType_) + "!";
-    statusUntil_ = now + 2000;
-    checkEvolution();
-    saveState();
-    requestUpdate();
-    return;
-  }
-  if (mappedInput.wasReleased(B::Left)) {
-    // Clean tank
-    pet_.clean = static_cast<uint8_t>(std::min(100, int(pet_.clean) + 35));
-    pet_.carePoints += 2;
-    statusMsg_ = "Tank sparkling clean!";
-    statusUntil_ = now + 2000;
-    checkEvolution();
-    saveState();
-    requestUpdate(true);
-    return;
-  }
-  if (mappedInput.wasReleased(B::Right)) {
-    // Play: drop pearl toy for fish to chase
-    pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 25));
-    if (pet_.hunger > 5) pet_.hunger -= 3;
-    pet_.carePoints += 2;
-    heartFrames_ = 4;
-    toyX_ = (fishX_ < kTankX + kTankW / 2) ? (kTankX + kTankW - 90) : (kTankX + 90);
-    toyY_ = kTankY + 110;
-    statusMsg_ = "Playing with pearl!";
-    statusUntil_ = now + 2000;
-    checkEvolution();
-    saveState();
-    requestUpdate();
-    return;
-  }
-  if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Down)) {
-    // Cycle treat type
-    const int dir = mappedInput.wasReleased(B::Down) ? 1 : 2;
-    foodType_ = static_cast<uint8_t>((foodType_ + dir) % 3);
-    statusMsg_ = std::string("Treat: ") + foodName(foodType_);
-    statusUntil_ = now + 1800;
-    requestUpdate();
+    activateTool(toolIdx_);
     return;
   }
 
@@ -206,147 +249,124 @@ void FishPetActivity::loop() {
     ++animFrame_;
     if (heartFrames_ > 0) --heartFrames_;
 
-    // Move fish
+    // Main fish swim (resting near sand if sleeping)
     if (pet_.stage > 0) {
-      if (foodX_ >= 0) {
-        fishVx_ = (foodX_ >= fishX_) ? 16 : -16;
-        fishX_ += fishVx_;
-        foodY_ += 12;
-        if (std::abs(fishX_ - foodX_) < 26 && std::abs(fishY_ - foodY_) < 30) {
-          foodX_ = -1;
-          foodY_ = -1;
-        } else if (foodY_ > kTankY + kTankH - 36) {
-          foodX_ = -1;
-          foodY_ = -1;
-        }
-      } else if (toyX_ >= 0) {
-        fishVx_ = (toyX_ >= fishX_) ? 16 : -16;
-        fishVy_ = (toyY_ >= fishY_) ? 10 : -10;
-        fishX_ += fishVx_;
-        fishY_ += fishVy_;
-        if (std::abs(fishX_ - toyX_) < 28 && std::abs(fishY_ - toyY_) < 28) {
-          toyX_ = -1;
-          toyY_ = -1;
-          heartFrames_ = 3;
-        }
+      if (sleeping_) {
+        if (fishY_ < kSandTop - 36) fishY_ += 6;
       } else {
-        fishX_ += fishVx_;
-        fishY_ += fishVy_;
-      }
-      if (fishX_ < kTankX + 54) {
-        fishX_ = kTankX + 54;
-        fishVx_ = std::abs(fishVx_);
-      } else if (fishX_ > kTankX + kTankW - 54) {
-        fishX_ = kTankX + kTankW - 54;
-        fishVx_ = -std::abs(fishVx_);
-      }
-      if (fishY_ < kTankY + 60) {
-        fishY_ = kTankY + 60;
-        fishVy_ = std::abs(fishVy_);
-      } else if (fishY_ > kTankY + kTankH - 58) {
-        fishY_ = kTankY + kTankH - 58;
-        fishVy_ = -std::abs(fishVy_);
+        if (foodX_ >= 0) {
+          fishVx_ = (foodX_ >= fishX_) ? 12 : -12;
+          fishX_ += fishVx_;
+          foodY_ += 10;
+          if ((std::abs(fishX_ - foodX_) < 22 && std::abs(fishY_ - foodY_) < 24) || foodY_ > kSandTop - 8) {
+            foodX_ = -1;
+            foodY_ = -1;
+          }
+        } else {
+          fishX_ += fishVx_;
+          fishY_ += fishVy_;
+        }
+        if (fishX_ < kTankX + 36) {
+          fishX_ = kTankX + 36;
+          fishVx_ = std::abs(fishVx_);
+        } else if (fishX_ > kTankX + kTankW - 72) {
+          fishX_ = kTankX + kTankW - 72;
+          fishVx_ = -std::abs(fishVx_);
+        }
+        if (fishY_ < kWaterTop + 26) {
+          fishY_ = kWaterTop + 26;
+          fishVy_ = std::abs(fishVy_);
+        } else if (fishY_ > kSandTop - 46) {
+          fishY_ = kSandTop - 46;
+          fishVy_ = -std::abs(fishVy_);
+        }
       }
     }
 
-    bubbleY_ -= 24;
-    if (bubbleY_ < kTankY + 36) bubbleY_ = kTankY + kTankH - 34;
+    // Companion fish (Guppy) unlocked at Lvl 2+
+    if (level() >= 2 && !sleeping_) {
+      fish2X_ += fish2Vx_;
+      fish2Y_ += fish2Vy_;
+      if (fish2X_ < kTankX + 40) {
+        fish2X_ = kTankX + 40;
+        fish2Vx_ = std::abs(fish2Vx_);
+      } else if (fish2X_ > kTankX + kTankW - 74) {
+        fish2X_ = kTankX + kTankW - 74;
+        fish2Vx_ = -std::abs(fish2Vx_);
+      }
+      if (fish2Y_ < kWaterTop + 22) {
+        fish2Y_ = kWaterTop + 22;
+        fish2Vy_ = std::abs(fish2Vy_);
+      } else if (fish2Y_ > kSandTop - 60) {
+        fish2Y_ = kSandTop - 60;
+        fish2Vy_ = -std::abs(fish2Vy_);
+      }
+    }
 
-    if (animFrame_ % 20 == 0) {
+    // Algae crew patrol along sandy seabed
+    shrimpX_ += shrimpVx_;
+    if (shrimpX_ < kTankX + 54) {
+      shrimpX_ = kTankX + 54;
+      shrimpVx_ = std::abs(shrimpVx_);
+    } else if (shrimpX_ > kTankX + 200) {
+      shrimpX_ = kTankX + 200;
+      shrimpVx_ = -std::abs(shrimpVx_);
+    }
+
+    if (animFrame_ % 2 == 0) {
+      snailX_ += snailVx_;
+      if (snailX_ < kTankX + 180) {
+        snailX_ = kTankX + 180;
+        snailVx_ = std::abs(snailVx_);
+      } else if (snailX_ > kTankX + kTankW - 110) {
+        snailX_ = kTankX + kTankW - 110;
+        snailVx_ = -std::abs(snailVx_);
+      }
+    }
+
+    bubbleY_ -= 20;
+    if (bubbleY_ < kWaterTop + 12) bubbleY_ = kSandTop - 30;
+
+    if (animFrame_ % 24 == 0) {
       pet_.ageMinutes += 1;
       if (pet_.hunger > 0) --pet_.hunger;
-      if (pet_.clean > 0 && animFrame_ % 40 == 0) --pet_.clean;
-      if (pet_.happy > 0 && animFrame_ % 40 == 0) --pet_.happy;
+      if (pet_.waste > 0 && pet_.algae < 100) pet_.algae = static_cast<uint8_t>(std::min(100, pet_.algae + 2));
+      if (pet_.happy > 0 && animFrame_ % 48 == 0) --pet_.happy;
+      if (pet_.algae >= 80 || pet_.hunger <= 10) pet_.sick = 1;
       checkEvolution();
     }
     requestUpdate();
   }
 }
 
-void FishPetActivity::drawFish(int cx, int cy, int dir, int frame) const {
+void FishPetActivity::drawMainFish(int cx, int cy, int dir, int frame) const {
+  const bool flip = (dir < 0);
   if (pet_.stage == 0) {
-    // Egg resting in a pebble nest
-    const int ex = kTankX + kTankW / 2;
-    const int ey = kTankY + kTankH - 42 + ((frame & 1) ? -1 : 0);
-    renderer.fillRoundedRect(ex - 26, ey + 14, 18, 10, 5, Color::Black);
-    renderer.fillRoundedRect(ex + 8, ey + 14, 18, 10, 5, Color::Black);
-    renderer.fillRoundedRect(ex - 16, ey - 22, 32, 44, 16, Color::Black);
-    renderer.fillRoundedRect(ex - 13, ey - 19, 26, 38, 13, Color::White);
-    renderer.fillRoundedRect(ex - 7, ey - 8, 6, 6, 3, Color::Black);
-    renderer.fillRoundedRect(ex + 2, ey + 2, 7, 7, 3, Color::Black);
-    renderer.fillRoundedRect(ex - 4, ey + 10, 4, 4, 2, Color::Black);
+    const int ex = kTankX + kTankW / 2 - 15;
+    const int ey = kSandTop - 32 + ((frame & 1) ? -1 : 0);
+    fishart::drawSprite(renderer, fishart::kEgg, 10, ex, ey, 3);
     return;
   }
-
-  const int scale = (pet_.stage == 1) ? 1 : (pet_.stage == 2 ? 2 : 3);
-  const int bodyW = 26 + scale * 13;
-  const int bodyH = 16 + scale * 8;
-  const int bx = cx - bodyW / 2;
-  const int by = cy - bodyH / 2;
-  const int tailWag = (frame & 1) ? 5 : -5;
-
-  // Tail fin (fanned rays from tail root)
-  const int tailRootX = (dir > 0) ? (bx + 2) : (bx + bodyW - 2);
-  const int tailTipX = (dir > 0) ? (bx - 16 - scale * 5) : (bx + bodyW + 16 + scale * 5);
-  const int spread = bodyH / 2 + scale * 3;
+  if (pet_.stage == 1) {
+    fishart::drawSprite(renderer, fishart::kFry, 12, cx, cy, 2, flip);
+    return;
+  }
+  if (pet_.stage == 3) {
+    const auto& sp = (frame & 1) ? fishart::kGuppy0 : fishart::kGuppy1;
+    fishart::drawSprite(renderer, sp, 16, cx, cy, 2, flip);
+    return;
+  }
   if (pet_.stage == 4) {
-    // Crown Betta: wide flowing veil rays
-    for (int r = -3; r <= 3; ++r) {
-      renderer.drawLine(tailRootX, cy, tailTipX - dir * (std::abs(r) * 2), cy + r * (spread / 3) + tailWag, 3, true);
-    }
-    // Tall dorsal & ventral betta fins
-    for (int f = -2; f <= 2; ++f) {
-      renderer.drawLine(cx + f * 5, by + 2, cx - dir * 8 + f * 6, by - 14, 2, true);
-      renderer.drawLine(cx + f * 4, by + bodyH - 2, cx - dir * 6 + f * 5, by + bodyH + 12, 2, true);
-    }
-  } else {
-    // Forked / fan tail
-    renderer.drawLine(tailRootX, cy, tailTipX, cy - spread + tailWag, 3, true);
-    renderer.drawLine(tailRootX, cy, tailTipX + dir * 4, cy + tailWag / 2, 3, true);
-    renderer.drawLine(tailRootX, cy, tailTipX, cy + spread + tailWag, 3, true);
-    renderer.drawLine(tailTipX, cy - spread + tailWag, tailTipX + dir * 4, cy + tailWag / 2, 2, true);
-    renderer.drawLine(tailTipX, cy + spread + tailWag, tailTipX + dir * 4, cy + tailWag / 2, 2, true);
+    fishart::drawSprite(renderer, fishart::kBetta0, 16, cx, cy, 2, flip);
+    return;
   }
-
-  // Dorsal & ventral fins
-  if (pet_.stage != 4) {
-    renderer.drawLine(cx - dir * 2, by + 2, cx - dir * (10 + scale * 2), by - 7 - scale, 2, true);
-    renderer.drawLine(cx - dir * (10 + scale * 2), by - 7 - scale, cx - dir * (14 + scale * 2), by + 2, 2, true);
-    renderer.drawLine(cx - dir * 4, by + bodyH - 2, cx - dir * 10, by + bodyH + 6, 2, true);
+  if (pet_.stage == 5) {
+    fishart::drawSprite(renderer, fishart::kMolly0, 16, cx, cy, 2, flip);
+    return;
   }
-
-  // Streamlined body
-  renderer.fillRoundedRect(bx, by, bodyW, bodyH, bodyH / 2, Color::Black);
-  if (pet_.stage == 3) {
-    // Royal Koi: crisp white body with classic black koi spots + barbels
-    renderer.fillRoundedRect(bx + 2, by + 2, bodyW - 4, bodyH - 4, (bodyH - 4) / 2, Color::White);
-    renderer.fillRoundedRect(cx - 12, by + 3, 14, 10, 5, Color::Black);
-    renderer.fillRoundedRect(cx + 5, by + bodyH - 13, 12, 9, 4, Color::Black);
-    renderer.fillRoundedRect(cx - 2, by + bodyH / 2 - 4, 8, 8, 4, Color::Black);
-    // Whiskers
-    const int mouthX = (dir > 0) ? (bx + bodyW) : bx;
-    renderer.drawLine(mouthX, cy + 3, mouthX + dir * 7, cy + 8, 1, true);
-    renderer.drawLine(mouthX, cy + 4, mouthX + dir * 5, cy + 11, 1, true);
-  } else {
-    // Subtle belly highlight + pectoral fin
-    renderer.fillRoundedRect(bx + 6, by + bodyH - 8, bodyW - 14, 5, 2, Color::White);
-  }
-
-  // Gill curve
-  const int gillX = (dir > 0) ? (bx + bodyW - 15 - scale) : (bx + 15 + scale);
-  renderer.drawLine(gillX, cy - bodyH / 4, gillX - dir * 3, cy, 1, pet_.stage == 3);
-  renderer.drawLine(gillX - dir * 3, cy, gillX, cy + bodyH / 4, 1, pet_.stage == 3);
-
-  // Expressive eye
-  const int ex = (dir > 0) ? (bx + bodyW - 12) : (bx + 6);
-  const int ey = cy - 4;
-  if (pet_.stage == 3) {
-    renderer.fillRoundedRect(ex, ey, 7, 7, 3, Color::Black);
-    renderer.fillRoundedRect(ex + 2, ey + 2, 2, 2, 1, Color::White);
-  } else {
-    renderer.fillRoundedRect(ex, ey, 7, 7, 3, Color::White);
-    renderer.fillRoundedRect(ex + (dir > 0 ? 3 : 1), ey + 2, 3, 3, 1, Color::Black);
-  }
+  // Goldfish (2x scale = 32x24 px, crisp and spacious!)
+  const auto& sp = (frame & 1) ? fishart::kGoldfish0 : fishart::kGoldfish1;
+  fishart::drawSprite(renderer, sp, 16, cx, cy, 2, flip);
 }
 
 void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t val) const {
@@ -357,12 +377,10 @@ void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t va
   renderer.drawText(UI_10_FONT_ID, x + w - pw, y, pct, true, EpdFontFamily::BOLD);
 
   const int barY = y + 27;
-  const int barH = 14;
+  const int barH = 12;
   renderer.drawRect(x, barY, w, barH, 1, true);
   const int fillW = (std::max(0, w - 4) * int(val)) / 100;
-  if (fillW > 0) {
-    renderer.fillRect(x + 2, barY + 2, fillW, barH - 4, true);
-  }
+  if (fillW > 0) renderer.fillRect(x + 2, barY + 2, fillW, barH - 4, true);
 }
 
 void FishPetActivity::render(RenderLock&&) {
@@ -370,135 +388,159 @@ void FishPetActivity::render(RenderLock&&) {
   renderer.clearScreen(0xFF);
 
   GUI.drawDisplayStatusBar(renderer, UITheme::getHeaderRect(renderer, 0).y);
-  renderer.drawText(UI_12_FONT_ID, 20, 32, "E-Ink Aquarium", true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 20, 30, "Virtual Aquarium", true, EpdFontFamily::BOLD);
   const char* st = stageName(pet_.stage);
   const int stW = renderer.getTextWidth(UI_10_FONT_ID, st, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, W - 20 - stW, 38, st, true, EpdFontFamily::BOLD);
-  renderer.fillRect(20, 70, W - 40, 2, true);
+  renderer.drawText(UI_10_FONT_ID, W - 20 - stW, 36, st, true, EpdFontFamily::BOLD);
 
-  // Tank frame with sleek aquarium hood & water rim
-  renderer.fillRoundedRect(kTankX - 2, kTankY - 8, kTankW + 4, 14, 5, Color::Black);
-  renderer.drawRect(kTankX, kTankY + 4, kTankW, kTankH - 4, 2, true);
-  renderer.drawRect(kTankX + 4, kTankY + 8, kTankW - 8, kTankH - 12, 1, true);
+  // Retro double pixel-art bezel
+  renderer.drawRect(kTankX, kTankY, kTankW, kTankH, 3, true);
+  renderer.drawRect(kTankX + 5, kTankY + 5, kTankW - 10, kTankH - 10, 1, true);
 
-  // Subtle top light shimmer & water surface wave
-  for (int rx = kTankX + 60; rx < kTankX + kTankW - 60; rx += 90) {
-    renderer.drawLine(rx, kTankY + 10, rx - 14, kTankY + 52, 1, true);
-    renderer.drawLine(rx + 26, kTankY + 10, rx + 12, kTankY + 44, 1, true);
+  // 7-Icon Toolbar inside top bezel
+  const int innerX = kTankX + 6;
+  const int innerW = kTankW - 12;
+  const int slotW = innerW / 7;
+  const int toolY = kTankY + 6;
+  renderer.fillRect(innerX, toolY + kToolH, innerW, 2, true);
+  for (int i = 0; i < 7; ++i) {
+    const int sx = innerX + i * slotW;
+    const bool sel = (i == toolIdx_);
+    if (sel) renderer.fillRect(sx + 2, toolY + 2, slotW - 4, kToolH - 4, true);
+    if (i > 0) renderer.fillRect(sx, toolY, 1, kToolH, true);
+
+    const int ix = sx + (slotW - 36) / 2;
+    const int iy = toolY + (kToolH - 30) / 2;
+    const uint32_t* ico = fishart::kIconFeed;
+    switch (i) {
+      case 0: ico = fishart::kIconFeed; break;
+      case 1: ico = fishart::kIconClean; break;
+      case 2: ico = fishart::kIconFilter; break;
+      case 3: ico = fishart::kIconMed; break;
+      case 4: ico = fishart::kIconHeart; break;
+      case 5: ico = fishart::kIconLight; break;
+      case 6: ico = fishart::kIconSleep; break;
+    }
+    for (int row = 0; row < 10; ++row) {
+      for (int col = 0; col < 12; ++col) {
+        if ((ico[row] >> (11 - col)) & 1u) {
+          renderer.fillRect(ix + col * 3, iy + row * 3, 3, 3, !sel);
+        }
+      }
+    }
   }
-  for (int x = kTankX + 10; x < kTankX + kTankW - 18; x += 20) {
-    const int wy = kTankY + 26 + (((x / 20 + animFrame_) & 1) ? 3 : 0);
+
+  // Night tint dots when tank light is OFF
+  if (!lightOn_) {
+    for (int ny = kWaterTop + 8; ny < kSandTop - 4; ny += 12) {
+      for (int nx = kTankX + 14 + ((ny & 4) ? 6 : 0); nx < kTankX + kTankW - 14; nx += 14) {
+        renderer.drawPixel(nx, ny, true);
+      }
+    }
+  }
+
+  // Water surface wave
+  for (int x = kTankX + 12; x < kTankX + kTankW - 20; x += 20) {
+    const int wy = kWaterTop + (((x / 20 + animFrame_) & 1) ? 2 : 0);
     renderer.drawLine(x, wy, x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), 1, true);
     renderer.drawLine(x + 10, wy + (((animFrame_ & 1) == 0) ? 2 : -2), x + 18, wy, 1, true);
   }
 
-  // Textured sandy seabed (light stippled gravel instead of heavy black bar)
-  const int sandTop = kTankY + kTankH - 32;
-  renderer.drawLine(kTankX + 4, sandTop, kTankX + 120, sandTop - 6, 2, true);
-  renderer.drawLine(kTankX + 120, sandTop - 6, kTankX + 260, sandTop + 2, 2, true);
-  renderer.drawLine(kTankX + 260, sandTop + 2, kTankX + kTankW - 4, sandTop - 5, 2, true);
-  for (int sy = sandTop + 4; sy < kTankY + kTankH - 6; sy += 5) {
-    for (int sx = kTankX + 10 + ((sy & 1) ? 4 : 0); sx < kTankX + kTankW - 10; sx += 9) {
+  // Textured sandy seabed
+  renderer.drawLine(kTankX + 6, kSandTop, kTankX + 140, kSandTop - 4, 2, true);
+  renderer.drawLine(kTankX + 140, kSandTop - 4, kTankX + 290, kSandTop + 2, 2, true);
+  renderer.drawLine(kTankX + 290, kSandTop + 2, kTankX + kTankW - 6, kSandTop - 4, 2, true);
+  for (int sy = kSandTop + 4; sy < kTankY + kTankH - kFooterH - 8; sy += 5) {
+    for (int sx = kTankX + 12 + ((sy & 1) ? 4 : 0); sx < kTankX + kTankW - 12; sx += 9) {
       renderer.fillRect(sx, sy, 2, 2, true);
     }
   }
 
-  // Corner air stone / sponge filter on left
-  const int airX = kTankX + 26;
-  const int airY = sandTop - 16;
-  renderer.fillRoundedRect(airX, airY, 22, 18, 4, Color::Black);
-  renderer.fillRect(airX + 8, airY - 10, 6, 10, true);
-  renderer.drawLine(airX + 11, kTankY + 8, airX + 11, airY - 10, 1, true);
-
-  // Decorative cave/arch & smooth pebbles on right
-  renderer.fillRoundedRect(kTankX + kTankW - 134, sandTop - 36, 62, 42, 20, Color::Black);
-  renderer.fillRoundedRect(kTankX + kTankW - 118, sandTop - 20, 30, 26, 12, Color::White);
-  renderer.drawRect(kTankX + kTankW - 160, sandTop - 8, 18, 12, 1, true);
-  renderer.fillRoundedRect(kTankX + 150, sandTop - 6, 16, 10, 5, Color::Black);
-
-  // Leafy aquatic plants
-  const int sway = (animFrame_ & 1) ? 4 : -4;
-  auto drawPlant = [&](int px, int heightSegs) {
-    int curX = px;
-    int curY = sandTop - 2;
-    for (int seg = 0; seg < heightSegs; ++seg) {
-      const int nx = px + ((seg & 1) ? sway : -sway / 2);
-      const int ny = curY - 19;
-      renderer.drawLine(curX, curY, nx, ny, 2, true);
-      const int leafDir = (seg & 1) ? 1 : -1;
-      renderer.fillRoundedRect(nx + (leafDir > 0 ? 2 : -15), ny + 4, 13, 6, 3, Color::Black);
-      curX = nx;
-      curY = ny;
+  // Leafy seaweed on left
+  const int sway = (animFrame_ & 1) ? 3 : -3;
+  auto drawPlant = [&](int px, int segs) {
+    int cx = px, cy = kSandTop - 2;
+    for (int s = 0; s < segs; ++s) {
+      const int nx = px + ((s & 1) ? sway : -sway / 2);
+      const int ny = cy - 16;
+      renderer.drawLine(cx, cy, nx, ny, 2, true);
+      renderer.fillRoundedRect(nx + ((s & 1) ? 2 : -12), ny + 4, 10, 5, 2, Color::Black);
+      cx = nx;
+      cy = ny;
     }
   };
-  drawPlant(kTankX + 66, 6);
-  drawPlant(kTankX + 92, 4);
-  drawPlant(kTankX + kTankW - 44, 5);
+  drawPlant(kTankX + 34, 5);
+  drawPlant(kTankX + 54, 4);
 
-  // Algae specks if tank needs cleaning
-  if (pet_.clean < 65) {
-    const int specks = (70 - int(pet_.clean)) / 4;
-    for (int i = 0; i < specks; ++i) {
-      const int ax = kTankX + 24 + ((i * 73) % (kTankW - 48));
-      const int ay = kTankY + 40 + ((i * 47) % (kTankH - 80));
-      renderer.fillRoundedRect(ax, ay, 4, 4, 2, Color::Black);
-    }
+  // Castle on right sand
+  fishart::drawSprite(renderer, fishart::kCastle, 18, kTankX + kTankW - 76, kSandTop - 52, 3);
+
+  // Algae crew (Shrimp & Snail)
+  fishart::drawSprite(renderer, fishart::kShrimp0, 14, shrimpX_, kSandTop - 16, 2, shrimpVx_ < 0);
+  fishart::drawSprite(renderer, fishart::kSnail0, 14, snailX_, kSandTop - 16, 2, snailVx_ < 0);
+
+  // Poop / waste spots on sand
+  for (int w = 0; w < pet_.waste; ++w) {
+    fishart::drawSprite(renderer, fishart::kPoop, 8, kTankX + 135 + w * 48, kSandTop - 14, 2);
   }
 
-  // Round air bubbles rising from air stone
+  // Bubbles & food flakes
   auto drawBubble = [&](int bx, int by, int d) {
     renderer.fillRoundedRect(bx, by, d, d, d / 2, Color::Black);
     if (d >= 6) renderer.fillRoundedRect(bx + 2, by + 2, d - 4, d - 4, (d - 4) / 2, Color::White);
   };
-  drawBubble(airX + 6, bubbleY_, 10);
-  drawBubble(airX + 16, std::max(kTankY + 34, bubbleY_ - 38), 7);
-  drawBubble(airX + 8, std::max(kTankY + 34, bubbleY_ - 68), 5);
-
-  // Pearl toy (when playing)
-  if (toyX_ >= 0 && toyY_ >= 0) {
-    renderer.fillRoundedRect(toyX_ - 7, toyY_ - 7, 14, 14, 7, Color::Black);
-    renderer.fillRoundedRect(toyX_ - 4, toyY_ - 4, 8, 8, 4, Color::White);
-  }
-
-  // Round food pellet
+  drawBubble(fishX_ + (fishVx_ > 0 ? 34 : -10), bubbleY_, 8);
+  drawBubble(fishX_ + (fishVx_ > 0 ? 40 : -16), std::max(kWaterTop + 10, bubbleY_ - 26), 6);
   if (foodX_ >= 0 && foodY_ >= 0) {
-    renderer.fillRoundedRect(foodX_ - 4, foodY_ - 4, 8, 8, 4, Color::Black);
+    renderer.fillRect(foodX_ - 2, foodY_ - 2, 5, 5, true);
+    renderer.fillRect(foodX_ + 8, foodY_ - 10, 4, 4, true);
   }
 
-  // Fish
-  drawFish(fishX_, fishY_, fishVx_ >= 0 ? 1 : -1, animFrame_);
-
-  // Cute pixel heart above fish when playing
-  if (heartFrames_ > 0) {
-    const int hx = fishX_;
-    const int hy = fishY_ - 34;
-    renderer.fillRoundedRect(hx - 8, hy, 8, 8, 4, Color::Black);
-    renderer.fillRoundedRect(hx, hy, 8, 8, 4, Color::Black);
-    renderer.drawLine(hx - 7, hy + 5, hx, hy + 12, 2, true);
-    renderer.drawLine(hx + 7, hy + 5, hx, hy + 12, 2, true);
+  // Main fish + Companion Guppy (Lvl 2+)
+  drawMainFish(fishX_, fishY_, fishVx_, animFrame_);
+  if (level() >= 2) {
+    const auto& gsp = (animFrame_ & 1) ? fishart::kGuppy1 : fishart::kGuppy0;
+    fishart::drawSprite(renderer, gsp, 16, fish2X_, fish2Y_, 2, fish2Vx_ < 0);
   }
 
-  // Status toast inside tank top-left (28px tall so descenders never clip)
+  // Behavior indicators: Zzz, Heart, Sick
+  if (sleeping_) {
+    renderer.drawText(UI_10_FONT_ID, fishX_ + 22, fishY_ - 24, "Zzz", true, EpdFontFamily::BOLD);
+  } else if (heartFrames_ > 0) {
+    fishart::drawSprite(renderer, fishart::kIconHeart, 12, fishX_ + 8, fishY_ - 26, 2);
+  } else if (pet_.sick) {
+    renderer.drawText(UI_10_FONT_ID, fishX_ + 10, fishY_ - 24, "!", true, EpdFontFamily::BOLD);
+  }
+
+  // Toast pill inside tank
   if (!statusMsg_.empty()) {
     const int tw = renderer.getTextWidth(UI_10_FONT_ID, statusMsg_.c_str(), EpdFontFamily::BOLD) + 20;
-    renderer.fillRoundedRect(kTankX + 12, kTankY + 32, tw, 28, 6, Color::Black);
-    renderer.drawText(UI_10_FONT_ID, kTankX + 22, kTankY + 36, statusMsg_.c_str(), false, EpdFontFamily::BOLD);
+    renderer.fillRoundedRect(kTankX + 14, kWaterTop + 12, tw, 28, 6, Color::Black);
+    renderer.drawText(UI_10_FONT_ID, kTankX + 24, kWaterTop + 16, statusMsg_.c_str(), false, EpdFontFamily::BOLD);
   }
 
-  // Stat bars (clean spacing: 27px label-to-bar, 56px per row)
+  // Retro status footer inside bottom bezel: [ HAPPY ] [ ALGAE: 12% ] [ LVL 2 ]
+  const int footY = kTankY + kTankH - kFooterH - 6;
+  renderer.fillRect(innerX, footY, innerW, 2, true);
+  const char* mood = pet_.sick ? "SICK!" : (sleeping_ ? "SLEEP" : (pet_.happy >= 60 ? "HAPPY" : "BORED"));
+  char foot[64];
+  std::snprintf(foot, sizeof(foot), "[ %s ]  [ ALGAE: %u%% ]  [ LVL %d ]", mood, unsigned(pet_.algae), level());
+  const int fw = renderer.getTextWidth(UI_10_FONT_ID, foot, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, kTankX + (kTankW - fw) / 2, footY + 6, foot, true, EpdFontFamily::BOLD);
+
+  // Detailed stat bars below tank
   const int barX = 24;
   const int barW = W - 48;
-  drawBar(barX, 476, barW, "Hunger", pet_.hunger);
-  drawBar(barX, 532, barW, "Tank Cleanliness", pet_.clean);
-  drawBar(barX, 588, barW, "Happiness", pet_.happy);
+  drawBar(barX, 482, barW, "Hunger", pet_.hunger);
+  drawBar(barX, 534, barW, "Happiness", pet_.happy);
+  drawBar(barX, 586, barW, "Tank Cleanliness", static_cast<uint8_t>(100 - pet_.algae));
 
-  char info[80];
-  std::snprintf(info, sizeof(info), "Age: %lu min   Care: %lu   Treat: %s",
-                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints),
-                foodName(foodType_));
+  char info[64];
+  std::snprintf(info, sizeof(info), "Tool: %s   Age: %lu min   Care: %lu", toolName(toolIdx_),
+                static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints));
   renderer.drawText(UI_10_FONT_ID, barX, 646, info, true);
 
-  const auto labels = mappedInput.mapLabels("Exit", "Feed", "Clean", "Play");
+  const auto labels = mappedInput.mapLabels("Exit", toolName(toolIdx_), "Prev", "Next");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   const bool doFull = (fastRefreshes_ == 0 || fastRefreshes_ >= 12);

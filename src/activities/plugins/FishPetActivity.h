@@ -19,28 +19,44 @@ class FishPetActivity final : public Activity {
 
  private:
   struct PetState {
-    uint8_t stage = 0;        // 0=Egg, 1=Fry, 2=Juvenile, 3=Koi, 4=Betta
-    uint8_t hunger = 80;      // 0..100
-    uint8_t clean = 85;       // 0..100
-    uint8_t happy = 80;       // 0..100
+    uint8_t stage = 0;   // 0=Egg, 1=Fry, 2=Goldfish, 3=Guppy, 4=Betta, 5=Molly
+    uint8_t hunger = 80; // 0..100
+    uint8_t algae = 12;  // 0..100 (0 = sparkling clean)
+    uint8_t happy = 85;  // 0..100
+    uint8_t sick = 0;    // 0 or 1
+    uint8_t waste = 0;   // 0..3 poop spots on sand
     uint32_t ageMinutes = 0;
     uint32_t carePoints = 0;
     uint64_t lastSavedSec = 0;
   };
 
   PetState pet_;
-  uint8_t foodType_ = 0;  // 0=Pellets, 1=Bloodworms, 2=Vitamins
-  int fishX_ = 220;
-  int fishY_ = 240;
-  int fishVx_ = 14;
-  int fishVy_ = 5;
-  int bubbleY_ = 360;
+  int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep
+  bool lightOn_ = true;
+  bool sleeping_ = false;
+
+  // Main fish + companion fish (unlocked at Lvl 2+)
+  int fishX_ = 180;
+  int fishY_ = 220;
+  int fishVx_ = 10;
+  int fishVy_ = 4;
+
+  int fish2X_ = 300;
+  int fish2Y_ = 195;
+  int fish2Vx_ = -8;
+  int fish2Vy_ = 3;
+
+  // Algae crew on seabed
+  int shrimpX_ = 110;
+  int shrimpVx_ = 5;
+  int snailX_ = 260;
+  int snailVx_ = 2;
+
+  int bubbleY_ = 340;
   int animFrame_ = 0;
   int fastRefreshes_ = 0;
   int foodX_ = -1;
   int foodY_ = -1;
-  int toyX_ = -1;
-  int toyY_ = -1;
   int heartFrames_ = 0;
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
@@ -51,6 +67,8 @@ class FishPetActivity final : public Activity {
   void saveState() const;
   void applyElapsed();
   void checkEvolution();
-  void drawFish(int cx, int cy, int dir, int frame) const;
+  int level() const;
+  void activateTool(int idx);
+  void drawMainFish(int cx, int cy, int dir, int frame) const;
   void drawBar(int x, int y, int w, const char* label, uint8_t val) const;
 };
