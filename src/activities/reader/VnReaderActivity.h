@@ -90,6 +90,8 @@ class VnReaderActivity final : public Activity {
   size_t backlogPerPage_ = 12;
 
   std::string toast_;
+  unsigned long toastUntil_ = 0;
+  int confirmSlot_ = 0;
   unsigned long inputReadyAt_ = 0;
   GfxRenderer::Orientation prevOrientation_ = GfxRenderer::Portrait;
 

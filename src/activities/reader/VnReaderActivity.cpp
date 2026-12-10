@@ -565,8 +565,7 @@ void VnReaderActivity::layoutPages() {
   const int marginX = 24;
   const int maxW = std::max(80, W - marginX - rightMargin);
 
-  const int speakerH = speaker_.empty() ? 0 : (lineH + 4);
-  const int textTop = bandY + 8 + speakerH;
+  const int textTop = bandY + 8;
   const int contentBottom = std::min(bandY + bandH, H - bottomReserve) - 4;
   linesPerPage_ = static_cast<size_t>(std::max(1, (contentBottom - textTop) / lineH));
 
@@ -656,6 +655,7 @@ void VnReaderActivity::openSlotMenu(UiMode returnTo) {
   returnMode_ = returnTo;
   mode_ = UiMode::kSlotMenu;
   slotSaveMode_ = (returnTo != UiMode::kStartMenu);
+  confirmSlot_ = 0;
   overlayCursor_ = 0;
   overlayItems_.clear();
   overlaySelectable_.clear();
@@ -865,6 +865,7 @@ void VnReaderActivity::loop() {
     }
     if (mode_ == UiMode::kSlotMenu && returnMode_ != UiMode::kStartMenu && mappedInput.wasReleased(B::Left)) {
       slotSaveMode_ = !slotSaveMode_;
+      confirmSlot_ = 0;
       for (int i = 0; i < n; ++i) {
         overlaySelectable_[static_cast<size_t>(i)] =
             slotSaveMode_ || !overlayItems_[static_cast<size_t>(i)].empty();
@@ -872,9 +873,24 @@ void VnReaderActivity::loop() {
       requestUpdate(true);
       return;
     }
+    if (mode_ == UiMode::kSlotMenu && n > 0 && mappedInput.wasReleased(B::PageBack)) {
+      const int perPage = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise) ? 4 : 3;
+      confirmSlot_ = 0;
+      overlayCursor_ = (overlayCursor_ - perPage + n) % n;
+      requestUpdate(true);
+      return;
+    }
+    if (mode_ == UiMode::kSlotMenu && n > 0 && mappedInput.wasReleased(B::PageForward)) {
+      const int perPage = (renderer.getOrientation() == GfxRenderer::LandscapeCounterClockwise) ? 4 : 3;
+      confirmSlot_ = 0;
+      overlayCursor_ = (overlayCursor_ + perPage) % n;
+      requestUpdate(true);
+      return;
+    }
     if (n > 0 && (mappedInput.wasReleased(B::Up) ||
                   (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::Left)) ||
-                  mappedInput.wasReleased(B::PageBack))) {
+                  (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::PageBack)))) {
+      confirmSlot_ = 0;
       for (int s = 0; s < n; ++s) {
         overlayCursor_ = (overlayCursor_ - 1 + n) % n;
         if (overlaySelectable_[static_cast<size_t>(overlayCursor_)]) break;
@@ -883,7 +899,8 @@ void VnReaderActivity::loop() {
       return;
     }
     if (n > 0 && (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
-                  mappedInput.wasReleased(B::PageForward))) {
+                  (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::PageForward)))) {
+      confirmSlot_ = 0;
       for (int s = 0; s < n; ++s) {
         overlayCursor_ = (overlayCursor_ + 1) % n;
         if (overlaySelectable_[static_cast<size_t>(overlayCursor_)]) break;
@@ -946,6 +963,7 @@ void VnReaderActivity::loop() {
             const bool ok = saveToFile(slotPath(1));
             if (ok) vnthumb::save(slotPath(1) + ".thm", pendingThumb_);
             toast_ = ok ? "Quick Saved Slot 1" : "Save failed";
+            toastUntil_ = millis() + 2000;
             closeOverlayToStory();
             break;
           }
@@ -1007,16 +1025,26 @@ void VnReaderActivity::loop() {
       if (mode_ == UiMode::kSlotMenu) {
         const int slot = overlayCursor_ + 1;
         if (slotSaveMode_) {
+          const bool hasExisting = !overlayItems_[static_cast<size_t>(overlayCursor_)].empty();
+          if (hasExisting && confirmSlot_ != slot) {
+            confirmSlot_ = slot;
+            requestUpdate(true);
+            return;
+          }
+          confirmSlot_ = 0;
           const bool ok = saveToFile(slotPath(slot));
           if (ok) vnthumb::save(slotPath(slot) + ".thm", pendingThumb_);
           toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
+          toastUntil_ = millis() + 2000;
           closeOverlayToStory();
         } else {
           if (loadFromFile(slotPath(slot), true)) {
             toast_ = "Loaded Slot " + std::to_string(slot);
+            toastUntil_ = millis() + 2000;
             closeOverlayToStory();
           } else {
             toast_ = "Load failed";
+            toastUntil_ = millis() + 2000;
             openSlotMenu(returnMode_);
             requestUpdate(true);
           }
@@ -1036,6 +1064,13 @@ void VnReaderActivity::loop() {
       requestUpdate(true);
     }
     return;
+  }
+
+  // ---- Auto-dismiss toast -------------------------------------------------
+  if (!toast_.empty() && toastUntil_ != 0 && millis() >= toastUntil_) {
+    toast_.clear();
+    toastUntil_ = 0;
+    requestUpdate(false);
   }
 
   // ---- Auto-Skip (Fast-Forward) -------------------------------------------
@@ -1171,8 +1206,14 @@ void VnReaderActivity::drawStoryBand() {
 
   if (!speaker_.empty()) {
     renderer.ensureSdCardFontReady(fontId, speaker_.c_str(), 0x02);
-    renderer.drawText(fontId, marginX, y, speaker_.c_str(), true, EpdFontFamily::BOLD);
-    y += lineH + 4;
+    const int pillH = lineH + 8;
+    const int pillY = std::max(4, bandY - pillH + 2);
+    const int pillW =
+        std::min(W - marginX - rightMargin, renderer.getTextWidth(fontId, speaker_.c_str(), EpdFontFamily::BOLD) + 24);
+    renderer.fillRect(marginX, pillY, pillW, pillH, true);
+    renderer.drawText(fontId, marginX + 12, pillY + 4,
+                      renderer.truncatedText(fontId, speaker_.c_str(), pillW - 24, EpdFontFamily::BOLD).c_str(),
+                      false, EpdFontFamily::BOLD);
   }
 
   if (ev_.kind == vnp::Event::kMenu && !ev_.choices.empty()) {
@@ -1225,6 +1266,18 @@ void VnReaderActivity::drawStoryBand() {
       const int toastY = bandY + 6;
       renderer.fillRect(toastX, toastY, toastW, 24, true);
       renderer.drawText(UI_10_FONT_ID, toastX + 10, toastY + 4, badge.c_str(), false, EpdFontFamily::BOLD);
+    }
+    if (!finished_) {
+      const size_t totalPages = lines_.empty() ? 1 : (lines_.size() + linesPerPage_ - 1) / linesPerPage_;
+      char pg[16];
+      if (totalPages > 1) {
+        std::snprintf(pg, sizeof(pg), "%u/%u >", static_cast<unsigned>(page_ + 1),
+                      static_cast<unsigned>(totalPages));
+      } else {
+        std::snprintf(pg, sizeof(pg), ">");
+      }
+      const int pw = renderer.getTextWidth(UI_10_FONT_ID, pg, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, W - rightMargin - pw, contentBottom - 16, pg, true, EpdFontFamily::BOLD);
     }
     drawButtonBar("Menu", finished_ ? "Exit" : "Next", "Hide UI", "Font");
   }
@@ -1560,11 +1613,11 @@ void VnReaderActivity::paintSlotMenu() {
   renderer.clearScreen(0xFF);
   char hdr[64];
   std::snprintf(hdr, sizeof(hdr), "%s Slots (Page %d/%d)", slotSaveMode_ ? "Save" : "Load", pageIdx + 1, totalPages);
-  renderer.drawText(UI_12_FONT_ID, marginX, 10, hdr, true, EpdFontFamily::BOLD);
-  renderer.fillRect(marginX, 36, W - marginX - rightMargin, 2, true);
+  renderer.drawText(UI_12_FONT_ID, marginX, 8, hdr, true, EpdFontFamily::BOLD);
+  renderer.fillRect(marginX, 40, W - marginX - rightMargin, 2, true);
 
   const int availW = W - marginX - rightMargin;
-  const int availH = H - bottomReserve - 46;
+  const int availH = H - bottomReserve - 50;
   const int gapX = 12;
   const int gapY = 10;
   const int cardW = (availW - (cols - 1) * gapX) / cols;
@@ -1575,41 +1628,56 @@ void VnReaderActivity::paintSlotMenu() {
     const int col = i % cols;
     const int row = i / cols;
     const int cx = marginX + col * (cardW + gapX);
-    const int cy = 44 + row * (cardH + gapY);
+    const int cy = 48 + row * (cardH + gapY);
     const bool sel = (idx == overlayCursor_);
     const std::string& snip = overlayItems_[static_cast<size_t>(idx)];
     const bool has = !snip.empty();
 
+    renderer.fillRect(cx, cy, cardW, cardH, false);
     if (sel) {
-      renderer.fillRect(cx, cy, cardW, cardH, true);
+      renderer.drawRect(cx, cy, cardW, cardH, true);
+      renderer.drawRect(cx + 1, cy + 1, cardW - 2, cardH - 2, true);
+      renderer.drawRect(cx + 2, cy + 2, cardW - 4, cardH - 4, true);
     } else {
       renderer.drawRect(cx, cy, cardW, cardH, true);
     }
-    const bool fg = !sel;
 
     const int thumbW = isLandscape ? 120 : 72;
     const int thumbH = isLandscape ? 72 : 120;
     const int tx = cx + 10;
-    const int ty = cy + std::max(8, (cardH - thumbH) / 2);
+    const int ty = isLandscape ? (cy + 34) : (cy + std::max(8, (cardH - thumbH) / 2));
     if (static_cast<size_t>(idx) < slotThumbs_.size() && slotThumbs_[static_cast<size_t>(idx)].w > 0) {
-      vnthumb::draw(renderer, tx, ty, slotThumbs_[static_cast<size_t>(idx)], sel);
+      vnthumb::draw(renderer, tx, ty, slotThumbs_[static_cast<size_t>(idx)], false);
     } else {
-      renderer.drawRect(tx, ty, thumbW, thumbH, fg);
-      renderer.drawText(UI_10_FONT_ID, tx + 10, ty + thumbH / 2 - 7, has ? "Saved" : "Empty", fg);
+      renderer.drawRect(tx, ty, thumbW, thumbH, true);
+      const char* emptyLbl = has ? "Saved" : "Empty";
+      const int ew = renderer.getTextWidth(UI_10_FONT_ID, emptyLbl);
+      renderer.drawText(UI_10_FONT_ID, tx + std::max(2, (thumbW - ew) / 2), ty + thumbH / 2 - 7, emptyLbl, true);
     }
+
+    // Card header bar (inverted when selected for crisp low-ghosting contrast)
+    const int hdrH = 26;
+    if (sel) {
+      renderer.fillRect(cx + 2, cy + 2, cardW - 4, hdrH, true);
+    } else {
+      renderer.fillRect(cx + 1, cy + hdrH, cardW - 2, 1, true);
+    }
+    char label[48];
+    if (confirmSlot_ == idx + 1) {
+      std::snprintf(label, sizeof(label), "Overwrite Slot %d? Press Save", idx + 1);
+    } else {
+      std::snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
+    }
+    renderer.drawText(UI_10_FONT_ID, cx + 10, cy + 6, label, !sel, EpdFontFamily::BOLD);
 
     const int infoX = tx + thumbW + 12;
     const int infoW = std::max(40, cx + cardW - infoX - 10);
-    char label[32];
-    std::snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
-    renderer.drawText(UI_10_FONT_ID, infoX, cy + 10, label, fg, EpdFontFamily::BOLD);
-
     std::vector<std::string> snipLines;
     wrapTextLines(has ? snip : std::string("(empty slot)"), UI_10_FONT_ID, infoW, snipLines);
     const int lineH = std::max(14, renderer.getLineHeight(UI_10_FONT_ID) + 2);
-    int ly = cy + 32;
+    int ly = cy + hdrH + 8;
     for (size_t li = 0; li < snipLines.size() && ly + lineH <= cy + cardH - 6; ++li) {
-      renderer.drawText(UI_10_FONT_ID, infoX, ly, snipLines[li].c_str(), fg);
+      renderer.drawText(UI_10_FONT_ID, infoX, ly, snipLines[li].c_str(), true);
       ly += lineH;
     }
   }

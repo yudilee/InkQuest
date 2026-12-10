@@ -395,6 +395,7 @@ void VnReader2Activity::openSlotMenu(UiMode returnTo) {
   mode_ = UiMode::kSlotMenu;
   const bool canSave = vm_ && storyStarted_ && !storyFinished_ && !vm_->inStats() && !vm_->hasInput();
   slotSaveMode_ = (returnTo != UiMode::kStartMenu) && canSave;
+  confirmSlot_ = 0;
   options_.clear();
   selectable_.clear();
   slotThumbs_.resize(kSlotCount);
@@ -402,7 +403,22 @@ void VnReader2Activity::openSlotMenu(UiMode returnTo) {
     const std::string sp = slotPathFor(path_, s);
     std::string scene;
     const bool ok = Storage.exists(sp.c_str()) && saveUsable(sp, &scene);
-    options_.push_back(ok ? (scene.empty() ? "Saved game" : scene) : "");
+    std::string cardText;
+    if (ok) {
+      cardText = scene.empty() ? "Saved game" : ("Scene: " + scene);
+      HalFile sf;
+      if (Storage.openFileForRead("VN", sp + ".snip", sf)) {
+        char sbuf[97];
+        const int sg = sf.read(sbuf, 96);
+        sf.close();
+        if (sg > 0) {
+          sbuf[sg] = '\0';
+          cardText += "\n";
+          cardText += sbuf;
+        }
+      }
+    }
+    options_.push_back(cardText);
     selectable_.push_back(slotSaveMode_ || ok);
     if (ok) {
       vnthumb::load(sp + ".thm", slotThumbs_[static_cast<size_t>(s - 1)]);
@@ -815,18 +831,29 @@ void VnReader2Activity::loop() {
     if (mode_ == UiMode::kSlotMenu && returnMode_ != UiMode::kStartMenu && canSave &&
         mappedInput.wasReleased(B::Left)) {
       slotSaveMode_ = !slotSaveMode_;
+      confirmSlot_ = 0;
       for (size_t i = 0; i < options_.size(); ++i) {
         selectable_[i] = slotSaveMode_ || !options_[i].empty();
       }
       requestUpdate(true);
       return;
     }
+    if (mode_ == UiMode::kSlotMenu && !options_.empty() &&
+        (mappedInput.wasReleased(B::PageBack) || mappedInput.wasReleased(B::PageForward))) {
+      const int n = int(options_.size());
+      const int step = mappedInput.wasReleased(B::PageForward) ? 3 : (n - 3);
+      confirmSlot_ = 0;
+      choiceIndex_ = (choiceIndex_ + step) % n;
+      requestUpdate(true);
+      return;
+    }
     const bool down = mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::Right) ||
-                      mappedInput.wasReleased(B::PageForward);
+                      (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::PageForward));
     const bool up = mappedInput.wasReleased(B::Up) ||
                     (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::Left)) ||
-                    mappedInput.wasReleased(B::PageBack);
+                    (mode_ != UiMode::kSlotMenu && mappedInput.wasReleased(B::PageBack));
     if ((down || up) && !options_.empty()) {
+      confirmSlot_ = 0;
       const int n = int(options_.size());
       int idx = choiceIndex_;
       for (int step = 0; step < n; ++step) {
@@ -859,7 +886,19 @@ void VnReader2Activity::loop() {
         } else if (picked == "Quick Save (Slot 1)") {
           const std::string sp = slotPathFor(path_, 1);
           const bool ok = saveToFile(sp);
-          if (ok) vnthumb::save(sp + ".thm", pendingThumb_);
+          if (ok) {
+            vnthumb::save(sp + ".thm", pendingThumb_);
+            std::string sn = stripMarkup(sayText_);
+            for (char& ch : sn) {
+              if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+            }
+            if (sn.size() > 96) sn.resize(96);
+            HalFile sf;
+            if (Storage.openFileForWrite("VN", sp + ".snip", sf)) {
+              sf.write(reinterpret_cast<const uint8_t*>(sn.data()), sn.size());
+              sf.close();
+            }
+          }
           toast_ = ok ? "Quick Saved Slot 1" : "Save failed";
           mode_ = UiMode::kStory;
           applyScreen(false);
@@ -913,8 +952,27 @@ void VnReader2Activity::loop() {
         const int slot = choiceIndex_ + 1;
         const std::string sp = slotPathFor(path_, slot);
         if (slotSaveMode_) {
+          const bool hasExisting = choiceIndex_ < int(options_.size()) && !options_[size_t(choiceIndex_)].empty();
+          if (hasExisting && confirmSlot_ != slot) {
+            confirmSlot_ = slot;
+            requestUpdate(true);
+            return;
+          }
+          confirmSlot_ = 0;
           const bool ok = saveToFile(sp);
-          if (ok) vnthumb::save(sp + ".thm", pendingThumb_);
+          if (ok) {
+            vnthumb::save(sp + ".thm", pendingThumb_);
+            std::string sn = stripMarkup(sayText_);
+            for (char& ch : sn) {
+              if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+            }
+            if (sn.size() > 96) sn.resize(96);
+            HalFile sf;
+            if (Storage.openFileForWrite("VN", sp + ".snip", sf)) {
+              sf.write(reinterpret_cast<const uint8_t*>(sn.data()), sn.size());
+              sf.close();
+            }
+          }
           toast_ = ok ? ("Saved Slot " + std::to_string(slot)) : "Save failed";
           slotThumbs_.clear();
           slotThumbs_.shrink_to_fit();
@@ -1658,36 +1716,48 @@ void VnReader2Activity::paintSlotMenu() {
     const std::string& scene = (size_t(idx) < options_.size()) ? options_[size_t(idx)] : std::string();
     const bool has = !scene.empty();
 
+    renderer.fillRect(mx, cy, contentW, cardH, false);
     if (sel) {
-      renderer.fillRect(mx, cy, contentW, cardH, true);
+      renderer.drawRect(mx, cy, contentW, cardH, 3, true);
     } else {
       renderer.drawRect(mx, cy, contentW, cardH, 1, true);
     }
-    const bool fg = !sel;
+
+    const int hdrH = 28;
+    if (sel) {
+      renderer.fillRect(mx + 2, cy + 2, contentW - 4, hdrH, true);
+    } else {
+      renderer.fillRect(mx + 1, cy + hdrH, contentW - 2, 1, true);
+    }
+    char label[48];
+    if (confirmSlot_ == idx + 1) {
+      snprintf(label, sizeof(label), "Overwrite Slot %d? Press Save", idx + 1);
+    } else {
+      snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
+    }
+    renderer.drawText(UI_10_FONT_ID, mx + 10, cy + 6, label, !sel, EpdFontFamily::BOLD);
 
     const int thumbW = 72;
     const int thumbH = 120;
-    const int tx = mx + 10;
-    const int ty = cy + std::max(6, (cardH - thumbH) / 2);
+    const int tx = mx + 12;
+    const int ty = cy + hdrH + std::max(6, (cardH - hdrH - thumbH) / 2);
     if (size_t(idx) < slotThumbs_.size() && slotThumbs_[size_t(idx)].w > 0) {
-      vnthumb::draw(renderer, tx, ty, slotThumbs_[size_t(idx)], sel);
+      vnthumb::draw(renderer, tx, ty, slotThumbs_[size_t(idx)], false);
     } else {
-      renderer.drawRect(tx, ty, thumbW, thumbH, fg);
-      renderer.drawText(UI_10_FONT_ID, tx + 10, ty + thumbH / 2 - 7, has ? "Saved" : "Empty", fg);
+      renderer.drawRect(tx, ty, thumbW, thumbH, 1, true);
+      const char* emptyLbl = has ? "Saved" : "Empty";
+      const int ew = renderer.getTextWidth(UI_10_FONT_ID, emptyLbl);
+      renderer.drawText(UI_10_FONT_ID, tx + std::max(2, (thumbW - ew) / 2), ty + thumbH / 2 - 7, emptyLbl, true);
     }
 
     const int infoX = tx + thumbW + 14;
     const int infoW = std::max(40, mx + contentW - infoX - 10);
-    char label[32];
-    snprintf(label, sizeof(label), idx == 0 ? "Slot 1 (Quick)" : "Slot %d", idx + 1);
-    renderer.drawText(UI_10_FONT_ID, infoX, cy + 12, label, fg, EpdFontFamily::BOLD);
-
-    const std::string desc = has ? ("Scene: " + scene) : "(empty slot)";
-    int ly = cy + 38;
+    const std::string desc = has ? scene : "(empty slot)";
+    int ly = cy + hdrH + 10;
     const int lh = std::max(16, renderer.getLineHeight(UI_10_FONT_ID) + 2);
     for (const auto& line : wrapPlain(desc, infoW, UI_10_FONT_ID)) {
       if (ly + lh > cy + cardH - 8) break;
-      renderer.drawText(UI_10_FONT_ID, infoX, ly, line.c_str(), fg);
+      renderer.drawText(UI_10_FONT_ID, infoX, ly, line.c_str(), true);
       ly += lh;
     }
   }

@@ -163,6 +163,7 @@ class VnReader2Activity final : public Activity {
   bool storyFinished_ = false;
   bool autoSkip_ = false;
   bool slotSaveMode_ = false;
+  int confirmSlot_ = 0;
   unsigned long lastAutoSkipAt_ = 0;
   vnthumb::Thumb pendingThumb_;
   std::vector<vnthumb::Thumb> slotThumbs_;

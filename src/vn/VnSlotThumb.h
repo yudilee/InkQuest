@@ -123,19 +123,19 @@ inline bool load(const std::string& path, Thumb& out) {
   return true;
 }
 
-inline void draw(GfxRenderer& renderer, int x, int y, const Thumb& t, bool invert = false) {
+inline void draw(GfxRenderer& renderer, int x, int y, const Thumb& t, bool darkBg = false) {
   if (t.w == 0 || t.h == 0 || t.bits.empty()) return;
-  renderer.fillRect(x, y, t.w, t.h, invert);
+  renderer.fillRect(x, y, t.w, t.h, false);
   for (int ty = 0; ty < t.h; ++ty) {
     for (int tx = 0; tx < t.w; ++tx) {
       const size_t bitIdx = static_cast<size_t>(ty) * t.w + static_cast<size_t>(tx);
       const bool black = (t.bits[bitIdx >> 3] & (0x80u >> (bitIdx & 7u))) != 0;
       if (black) {
-        renderer.drawPixel(x + tx, y + ty, !invert);
+        renderer.drawPixel(x + tx, y + ty, true);
       }
     }
   }
-  renderer.drawRect(x - 1, y - 1, t.w + 2, t.h + 2, !invert);
+  renderer.drawRect(x - 1, y - 1, t.w + 2, t.h + 2, !darkBg);
 }
 
 }  // namespace vnthumb
