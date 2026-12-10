@@ -374,30 +374,31 @@ void FishPetActivity::loop() {
 void FishPetActivity::drawMainFish(int cx, int cy, int dir, int frame) const {
   const bool flip = (dir < 0);
   if (pet_.stage == 0) {
-    const int ex = kTankX + kTankW / 2 - 15;
-    const int ey = kSandTop - 32 + ((frame & 1) ? -1 : 0);
-    fishart::drawSprite(renderer, fishart::kEgg, 10, ex, ey, 3);
+    const int ex = kTankX + kTankW / 2 - 12;
+    const int ey = kSandTop - 24 + ((frame & 1) ? -1 : 0);
+    fishart::drawSprite(renderer, fishart::kEgg, 10, ex, ey, 2);
     return;
   }
   if (pet_.stage == 1) {
     fishart::drawOutlinedSprite(renderer, fishart::kFryOut, fishart::kFryFill, 12, cx, cy, 2, flip);
     return;
   }
+  const int sc = (level() >= 3) ? 3 : 2;
   if (pet_.stage == 3) {
     const auto& out = (frame & 1) ? fishart::kGuppyOut1 : fishart::kGuppyOut0;
-    fishart::drawOutlinedSprite(renderer, out, fishart::kGuppyFill, 16, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, out, fishart::kGuppyFill, 16, cx, cy, sc, flip);
     return;
   }
   if (pet_.stage == 4) {
-    fishart::drawOutlinedSprite(renderer, fishart::kBettaOut, fishart::kBettaFill, 16, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, fishart::kBettaOut, fishart::kBettaFill, 16, cx, cy, sc, flip);
     return;
   }
   if (pet_.stage == 5) {
-    fishart::drawOutlinedSprite(renderer, fishart::kMollyOut, fishart::kMollyFill, 16, cx, cy, 2, flip);
+    fishart::drawOutlinedSprite(renderer, fishart::kMollyOut, fishart::kMollyFill, 16, cx, cy, sc, flip);
     return;
   }
   const auto& out = (frame & 1) ? fishart::kGoldfishOut1 : fishart::kGoldfishOut0;
-  fishart::drawOutlinedSprite(renderer, out, fishart::kGoldfishFill, 16, cx, cy, 2, flip);
+  fishart::drawOutlinedSprite(renderer, out, fishart::kGoldfishFill, 16, cx, cy, sc, flip);
 }
 
 void FishPetActivity::drawBar(int x, int y, int w, const char* label, uint8_t val) const {

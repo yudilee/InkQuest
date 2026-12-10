@@ -248,7 +248,7 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
     items.push({savedItemsLabel(hasBookmarks, hasClippings), BookmarkIcon, HomeMenuAction::Bookmarks});
   }
 
-  items.push({"Fish Tank", UIIcon::Plugins, HomeMenuAction::FishPet});
+  items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
 }
@@ -277,7 +277,7 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
     items.push({tr(STR_READING_STATS), Chart, HomeMenuAction::ReadingStats});
   }
 
-  items.push({"Fish Tank", UIIcon::Plugins, HomeMenuAction::FishPet});
+  items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   return items;
 }
