@@ -109,6 +109,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
 #include "activities/home/BookActions.h"
+#include "activities/plugins/FishPetReward.h"
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/ReadingStatsUtils.h"
@@ -1277,6 +1278,10 @@ void enterDeepSleep(bool fromTimeout) {
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
   std::optional<RenderLock> storageSleepLock;
   if (!RenderLock::heldByCurrentTask()) storageSleepLock.emplace();
+#ifndef SIMULATOR
+  const uint32_t fishRefreshMin = fishpet::sleepRefreshMinutes();
+  powerManager.setSleepTimerWakeSeconds(fishRefreshMin * 60);
+#endif
   libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
   // Flush and stop SDMMC before cutting rails or isolating the bus pads.
 #if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
@@ -1614,6 +1619,26 @@ void setup() {
   // Apply brightness and wake policy only after the saved settings are loaded.
   Frontlight.initializeHardware();
   SETTINGS.loadFromFile();
+#ifndef SIMULATOR
+  if (rawWakeupCause == ESP_SLEEP_WAKEUP_TIMER && fishpet::sleepRefreshMinutes() > 0) {
+    LOG_INF("FISH", "Timer wake: refreshing live aquarium sleep screen");
+    display.begin(true);
+    renderer.begin();
+    renderer.setViewableInsets(HalScreenCalibration::load());
+    display.setInverted(false);
+    renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
+    renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
+    const uint8_t frame = fishpet::renderSleepScreen(renderer, true);
+    const auto refreshMode = (frame % 6 == 0) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
+    renderer.displayBuffer(refreshMode, true);
+    const uint32_t refreshMin = fishpet::sleepRefreshMinutes();
+    Storage.shutdown();
+    display.deepSleep();
+    powerManager.setSleepTimerWakeSeconds(refreshMin * 60);
+    powerManager.startDeepSleep(gpio);
+    return;
+  }
+#endif
 #if FREEINK_DEVICE_EEGO_A4
   // Up + Down resets EEGO, so every boot must restore touch as the recovery path.
   SETTINGS.disableReaderTouchscreen = 0;

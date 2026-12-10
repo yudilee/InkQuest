@@ -145,6 +145,12 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   // Otherwise, no change needed
 }
 
+static uint32_t s_sleepTimerWakeSeconds = 0;
+
+void HalPowerManager::setSleepTimerWakeSeconds(const uint32_t seconds) const {
+  s_sleepTimerWakeSeconds = seconds;
+}
+
 void HalPowerManager::startDeepSleep(HalGPIO& gpio) const {
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
   // The light and touch share I2C. Turn the light off before touch releases it.
@@ -209,6 +215,9 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio) const {
   freeink::PowerManager::waitForPowerButtonRelease();
   esp_sleep_config_gpio_isolate();
   freeink::PowerManager::armPowerButtonWakeup();
+  if (s_sleepTimerWakeSeconds > 0) {
+    esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(s_sleepTimerWakeSeconds) * 1000000ULL);
+  }
   gpio_deep_sleep_hold_en();
   esp_deep_sleep_start();
 }

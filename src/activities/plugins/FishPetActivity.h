@@ -16,6 +16,7 @@ class FishPetActivity final : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
   bool skipLoopDelay() override { return false; }
+  uint8_t inputPollDelayMs() const override { return 80; }
 
  private:
   struct PetState {
@@ -80,6 +81,7 @@ class FishPetActivity final : public Activity {
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
   unsigned long lastInputAt_ = 0;
+  unsigned long lastMinuteAt_ = 0;
   unsigned long statusUntil_ = 0;
   GfxRenderer::Orientation prevOrientation_ = GfxRenderer::Portrait;
 

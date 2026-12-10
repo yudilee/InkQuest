@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "FishPetReward.h"
 #include "FishPetSprites.h"
 #include "components/UITheme.h"
 
@@ -61,6 +62,7 @@ void FishPetActivity::onEnter() {
   checkEvolution();
   lastStepAt_ = millis();
   lastInputAt_ = lastStepAt_;
+  lastMinuteAt_ = lastStepAt_;
   paused_ = false;
   requestUpdate(true);
 }
@@ -84,7 +86,7 @@ void FishPetActivity::loadState() {
   pet_.happy = std::min<uint8_t>(buf[7], 100);
   pet_.sick = buf[8] ? 1 : 0;
   pet_.waste = std::min<uint8_t>(buf[9], 3);
-  pet_.sleepScreen = buf[10] ? 1 : 0;
+  pet_.sleepScreen = std::min<uint8_t>(buf[10], 4);
   sleeping_ = (pet_.sleepScreen != 0);
   if (sleeping_) lightOn_ = false;
   std::memcpy(&pet_.ageMinutes, buf + 12, 4);
@@ -132,20 +134,18 @@ void FishPetActivity::applyElapsed() {
   if (pet_.algae >= 75 || pet_.hunger <= 15) pet_.sick = 1;
 }
 
-int FishPetActivity::level() const {
-  return 1 + static_cast<int>(pet_.carePoints / 8);
-}
+int FishPetActivity::level() const { return fishpet::levelForCare(pet_.carePoints); }
 
 void FishPetActivity::checkEvolution() {
-  if (pet_.stage == 0 && (pet_.carePoints >= 2 || pet_.ageMinutes >= 2)) {
+  if (pet_.stage == 0 && (pet_.carePoints >= 5 || pet_.ageMinutes >= 5)) {
     pet_.stage = 1;
     statusMsg_ = "Egg hatched!";
     statusUntil_ = millis() + 2500;
-  } else if (pet_.stage == 1 && (pet_.carePoints >= 8 || pet_.ageMinutes >= 45)) {
+  } else if (pet_.stage == 1 && (pet_.carePoints >= 25 || pet_.ageMinutes >= 120)) {
     pet_.stage = 2;  // Goldfish
     statusMsg_ = "Grew into Goldfish!";
     statusUntil_ = millis() + 2500;
-  } else if (pet_.stage == 2 && (pet_.carePoints >= 20 || pet_.ageMinutes >= 60 * 8)) {
+  } else if (pet_.stage == 2 && (pet_.carePoints >= 100 || pet_.ageMinutes >= 60 * 24)) {
     pet_.stage = (pet_.algae <= 20) ? 4 : 3;  // Betta or Guppy
     statusMsg_ = std::string("Evolved: ") + stageName(pet_.stage) + "!";
     statusUntil_ = millis() + 2500;
@@ -160,25 +160,36 @@ void FishPetActivity::activateTool(int idx) {
         sleeping_ = false;
         lightOn_ = true;
       }
-      pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + 25));
-      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 5));
-      pet_.carePoints += 2;
-      if (pet_.waste < 3 && (animFrame_ % 3 == 0)) ++pet_.waste;
-      foodX_ = std::max(kTankX + 50, std::min(kTankX + kTankW - 50, fishX_ + (fishVx_ > 0 ? 35 : -35)));
-      foodY_ = kWaterTop + 6;
-      statusMsg_ = "Feeding flakes!";
+      if (pet_.hunger >= 90) {
+        statusMsg_ = "Fish is full!";
+      } else {
+        pet_.hunger = static_cast<uint8_t>(std::min(100, int(pet_.hunger) + 25));
+        pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 5));
+        pet_.carePoints += 2;
+        if (pet_.waste < 3 && (animFrame_ % 3 == 0)) ++pet_.waste;
+        foodX_ = std::max(kTankX + 50, std::min(kTankX + kTankW - 50, fishX_ + (fishVx_ > 0 ? 35 : -35)));
+        foodY_ = kWaterTop + 6;
+        statusMsg_ = "Feeding flakes!";
+      }
       break;
     case 1:  // Clean waste & algae (+ manual ghosting cleanup!)
-      pet_.waste = 0;
-      pet_.algae = (pet_.algae > 35) ? static_cast<uint8_t>(pet_.algae - 35) : 0;
-      pet_.carePoints += 2;
-      fullCleanOnce_ = true;
-      statusMsg_ = "Cleaned waste & algae!";
+      if (pet_.waste == 0 && pet_.algae < 15) {
+        fullCleanOnce_ = true;
+        statusMsg_ = "Already spotless!";
+      } else {
+        pet_.waste = 0;
+        pet_.algae = (pet_.algae > 35) ? static_cast<uint8_t>(pet_.algae - 35) : 0;
+        pet_.carePoints += 2;
+        fullCleanOnce_ = true;
+        statusMsg_ = "Cleaned waste & algae!";
+      }
       break;
     case 2:  // Filter / water change + cycle decor
-      pet_.algae = (pet_.algae > 25) ? static_cast<uint8_t>(pet_.algae - 25) : 0;
-      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 10));
-      pet_.carePoints += 1;
+      if (pet_.algae >= 15) {
+        pet_.algae = (pet_.algae > 25) ? static_cast<uint8_t>(pet_.algae - 25) : 0;
+        pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 8));
+        pet_.carePoints += 1;
+      }
       decorIdx_ = (decorIdx_ + 1) % 3;
       statusMsg_ = "Water filtered!";
       break;
@@ -189,7 +200,6 @@ void FishPetActivity::activateTool(int idx) {
         pet_.carePoints += 3;
         statusMsg_ = "Fish feels better!";
       } else {
-        pet_.carePoints += 1;
         statusMsg_ = "Fish is healthy!";
       }
       break;
@@ -198,9 +208,11 @@ void FishPetActivity::activateTool(int idx) {
         sleeping_ = false;
         lightOn_ = true;
       }
-      pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 22));
+      if (pet_.happy < 95) {
+        pet_.happy = static_cast<uint8_t>(std::min(100, int(pet_.happy) + 20));
+        pet_.carePoints += 2;
+      }
       if (pet_.hunger > 5) pet_.hunger -= 3;
-      pet_.carePoints += 2;
       heartFrames_ = 4;
       toyX_ = (fishX_ < kTankX + kTankW / 2) ? (kTankX + kTankW - 96) : (kTankX + 96);
       toyY_ = kWaterTop + 90;
@@ -210,11 +222,17 @@ void FishPetActivity::activateTool(int idx) {
       lightOn_ = !lightOn_;
       statusMsg_ = lightOn_ ? "Tank light ON" : "Tank light OFF";
       break;
-    case 6:  // Sleep toggle + Sleep Screen option
-      sleeping_ = !sleeping_;
-      pet_.sleepScreen = sleeping_ ? 1 : 0;
+    case 6:  // Sleep toggle + Live Sleep Screen interval (OFF -> Static -> 15m -> 30m -> 1h)
+      pet_.sleepScreen = (pet_.sleepScreen + 1) % 5;
+      sleeping_ = (pet_.sleepScreen != 0);
       lightOn_ = !sleeping_;
-      statusMsg_ = sleeping_ ? "Sleep Screen: ON (Zzz)" : "Awake (Sleep Screen OFF)";
+      switch (pet_.sleepScreen) {
+        case 1: statusMsg_ = "Sleep Screen: Static (no timer)"; break;
+        case 2: statusMsg_ = "Live Sleep Screen: 15m refresh"; break;
+        case 3: statusMsg_ = "Live Sleep Screen: 30m refresh"; break;
+        case 4: statusMsg_ = "Live Sleep Screen: 1h refresh"; break;
+        default: statusMsg_ = "Awake (Sleep Screen OFF)"; break;
+      }
       break;
   }
   statusUntil_ = now + 2000;
@@ -261,9 +279,9 @@ void FishPetActivity::loop() {
     return;
   }
 
-  if (!paused_ && (now - lastInputAt_ >= 90000UL)) {
+  if (!paused_ && (now - lastInputAt_ >= 45000UL)) {
     paused_ = true;
-    statusMsg_ = "Paused (press any key)";
+    statusMsg_ = "Eco Pause (press any key)";
     statusUntil_ = 0;
     requestUpdate();
     return;
@@ -275,7 +293,8 @@ void FishPetActivity::loop() {
     statusUntil_ = 0;
   }
 
-  const unsigned long stepInterval = sleeping_ ? 2000UL : 750UL;
+  const bool activeAnim = (foodX_ >= 0) || (toyX_ >= 0) || (heartFrames_ > 0) || (now - lastInputAt_ < 12000UL);
+  const unsigned long stepInterval = sleeping_ ? 5000UL : (activeAnim ? 750UL : 3000UL);
   if (now - lastStepAt_ >= stepInterval) {
     lastStepAt_ = now;
     ++animFrame_;
@@ -406,12 +425,14 @@ void FishPetActivity::loop() {
     bubbleY_ -= 20;
     if (bubbleY_ < kWaterTop + 12) bubbleY_ = kSandTop - 30;
 
-    if (animFrame_ % 24 == 0) {
+    if (now - lastMinuteAt_ >= 60000UL) {
+      lastMinuteAt_ += 60000UL;
+      if (now - lastMinuteAt_ >= 60000UL) lastMinuteAt_ = now;
       pet_.ageMinutes += 1;
       if (pet_.hunger > 0) --pet_.hunger;
       if (pet_.waste > 0 && pet_.algae < 100) pet_.algae = static_cast<uint8_t>(std::min(100, pet_.algae + 2));
-      if (pet_.happy > 0 && animFrame_ % 48 == 0) --pet_.happy;
-      if (pet_.algae < 20 && pet_.hunger >= 50) ++pet_.carePoints;  // Clean tank streak bonus
+      if (pet_.happy > 0 && (pet_.ageMinutes % 2 == 0)) --pet_.happy;
+      if ((pet_.ageMinutes % 5 == 0) && pet_.algae < 20 && pet_.hunger >= 50) ++pet_.carePoints;  // Clean streak
       if (pet_.algae >= 80 || pet_.hunger <= 10) pet_.sick = 1;
       checkEvolution();
     }
@@ -681,7 +702,7 @@ void FishPetActivity::render(RenderLock&&) {
   char info[80];
   std::snprintf(info, sizeof(info), "%s | %lum | Care %lu | SleepScr:%s", toolName(toolIdx_),
                 static_cast<unsigned long>(pet_.ageMinutes), static_cast<unsigned long>(pet_.carePoints),
-                pet_.sleepScreen ? "ON" : "OFF");
+                fishpet::sleepScreenLabel(pet_.sleepScreen));
   renderer.drawText(UI_10_FONT_ID, 24, 646, info, true);
 
   const auto labels = mappedInput.mapLabels("Exit", toolName(toolIdx_), "Prev", "Next");
