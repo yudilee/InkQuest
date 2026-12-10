@@ -179,7 +179,8 @@ enum UIIcon {
   Chart,
   BookCheck,
   Plugins,
-  Fish
+  Fish,
+  Rss
 };
 
 // Default theme implementation (Classic Theme)

@@ -225,4 +225,6 @@ class CrossPointWebServer {
   void resumeTransferServices();
   void releasePluginRequest();
   void streamFileToClient(HalFile& file) const;
+  void handleRssPage() const;
+  void handleRssSave();
 };

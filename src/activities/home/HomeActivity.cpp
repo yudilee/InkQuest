@@ -250,7 +250,7 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
   }
 
   items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
-  items.push({"RSS Reader", UIIcon::Opds, HomeMenuAction::RssReader});
+  items.push({"RSS Reader", UIIcon::Rss, HomeMenuAction::RssReader});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
 }
@@ -280,7 +280,7 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
   }
 
   items.push({"Fish Tank", UIIcon::Fish, HomeMenuAction::FishPet});
-  items.push({"RSS Reader", UIIcon::Opds, HomeMenuAction::RssReader});
+  items.push({"RSS Reader", UIIcon::Rss, HomeMenuAction::RssReader});
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   return items;
 }

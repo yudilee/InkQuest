@@ -528,6 +528,8 @@ void CrossPointWebServer::begin() {
         pluginFsUpload.error = "file transfer in progress";
       });
   server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
+  server->on("/rss", HTTP_GET, [this] { handleRssPage(); });
+  server->on("/rss", HTTP_POST, [this] { handleRssSave(); });
   server->on("/api/files", HTTP_GET, [this] { handleFileListData(); });
   server->on("/download", HTTP_GET, [this] { handleDownload(); });
 
@@ -2938,4 +2940,53 @@ void CrossPointWebServer::resumeTransferServices() {
 
 void CrossPointWebServer::releasePluginRequest() {
   static_cast<CrossPointHttpServer*>(server.get())->releaseRequestArguments();
+}
+
+void CrossPointWebServer::handleRssPage() const {
+  const char* path = Storage.exists("/rss/feeds.txt") ? "/rss/feeds.txt" : "/.crosspoint/rss/feeds.txt";
+  std::string content;
+  HalFile rf;
+  if (Storage.openFileForRead("WEB", path, rf)) {
+    char buf[512];
+    int n = 0;
+    while ((n = rf.read(buf, sizeof(buf))) > 0 && content.size() < 12288) {
+      content.append(buf, static_cast<size_t>(n));
+    }
+    rf.close();
+  }
+  std::string html =
+      "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+      "<title>CrossInk RSS Feeds</title><style>body{font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px}"
+      "textarea{width:100%;height:280px;font-family:monospace;padding:8px}button{padding:10px 18px;font-size:16px}</style>"
+      "</head><body><h2>CrossInk RSS Feeds</h2><p>One feed per line: <code>Name|https://example.com/rss.xml</code></p>";
+  if (server->hasArg("saved")) {
+    html += "<p style='color:green;font-weight:bold'>Saved to /rss/feeds.txt!</p>";
+  }
+  html += "<form method='POST' action='/rss'><textarea name='feeds'>";
+  for (char c : content) {
+    if (c == '&') html += "&amp;";
+    else if (c == '<') html += "&lt;";
+    else if (c == '>') html += "&gt;";
+    else html.push_back(c);
+  }
+  html += "</textarea><br><br><button type='submit'>Save Feeds</button> <a href='/'>Back</a></form></body></html>";
+  server->send(200, "text/html", html.c_str());
+}
+
+void CrossPointWebServer::handleRssSave() {
+  if (!server->hasArg("feeds")) {
+    server->send(400, "text/plain", "Missing feeds");
+    return;
+  }
+  const String body = server->arg("feeds");
+  Storage.mkdir("/rss");
+  HalFile wf;
+  if (!Storage.openFileForWrite("WEB", "/rss/feeds.txt", wf)) {
+    server->send(500, "text/plain", "Failed to write /rss/feeds.txt");
+    return;
+  }
+  wf.write(body.c_str(), body.length());
+  wf.close();
+  server->sendHeader("Location", "/rss?saved=1");
+  server->send(303, "text/plain", "Saved");
 }
