@@ -970,42 +970,53 @@ void RssReaderActivity::render(RenderLock&&) {
   } else if (view_ == View::ARTICLES) {
     const std::string fname =
         allUnreadMode_ ? "All Unread" : ((feedRow_ >= 2 && feedRow_ - 2 < static_cast<int>(feeds_.size())) ? feeds_[feedRow_ - 2].name : "");
-    const int maxVisible = std::max(3, (H - 170) / 80);
+    const int rowH = 104;
+    const int cardH = 92;
+    const int listTop = 98;
+    const int maxVisible = std::max(3, (H - listTop - 92) / rowH);
     const int totalListPages = std::max(1, (static_cast<int>(articles_.size()) + maxVisible - 1) / maxVisible);
     const int curListPage = (articleIdx_ / maxVisible) + 1;
-    char sub[64];
-    std::snprintf(sub, sizeof(sub), "%s (%d/%d)", fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 120).c_str(),
-                  curListPage, totalListPages);
-    renderer.drawText(UI_10_FONT_ID, 20, 62, sub, true, EpdFontFamily::BOLD);
+
+    renderer.drawText(UI_10_FONT_ID, 20, 62, fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 120).c_str(), true,
+                      EpdFontFamily::BOLD);
+    char pgSub[24];
+    std::snprintf(pgSub, sizeof(pgSub), "Page %d/%d", curListPage, totalListPages);
+    const int psw = renderer.getTextWidth(UI_10_FONT_ID, pgSub);
+    renderer.drawText(UI_10_FONT_ID, W - 20 - psw, 62, pgSub, true);
+    renderer.drawLine(16, 86, W - 16, 86, 1, true);
 
     if (articles_.empty()) {
-      renderer.drawText(UI_12_FONT_ID, 20, 110, allUnreadMode_ ? "All caught up!" : "No cached articles yet.", true);
-      renderer.drawText(UI_10_FONT_ID, 20, 144, "Go Back and select [ Sync All Feeds ].", true);
+      renderer.drawText(UI_12_FONT_ID, 20, 118, allUnreadMode_ ? "All caught up!" : "No cached articles yet.", true);
+      renderer.drawText(UI_10_FONT_ID, 20, 152, "Go Back and select [ Sync All Feeds ].", true);
     } else {
       const int start = (articleIdx_ / maxVisible) * maxVisible;
-      int y = 92;
+      int y = listTop;
       for (int i = start; i < static_cast<int>(articles_.size()) && i < start + maxVisible; ++i) {
         const auto& a = articles_[i];
         const bool sel = (i == articleIdx_);
         const auto style = a.isRead ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD;
-        if (sel) renderer.fillRect(16, y - 4, W - 32, 74, true);
+        if (sel) {
+          renderer.fillRoundedRect(16, y, W - 32, cardH, 8, Color::Black);
+        } else {
+          renderer.drawLine(24, y + cardH + 5, W - 24, y + cardH + 5, 1, true);
+        }
 
-        // Filled dot for unread
-        if (!a.isRead) renderer.fillRoundedRect(24, y + 6, 8, 8, 4, sel ? Color::White : Color::Black);
+        if (!a.isRead) renderer.fillRoundedRect(28, y + 17, 8, 8, 4, sel ? Color::White : Color::Black);
         std::string l1, l2;
-        wrapTwoLines(renderer, UI_12_FONT_ID, a.title, W - 64, style, l1, l2);
-        renderer.drawText(UI_12_FONT_ID, 40, y, l1.c_str(), !sel, style);
-        if (!l2.empty()) renderer.drawText(UI_12_FONT_ID, 40, y + 22, l2.c_str(), !sel, style);
+        wrapTwoLines(renderer, UI_12_FONT_ID, a.title, W - 72, style, l1, l2);
+        renderer.drawText(UI_12_FONT_ID, 44, y + 10, l1.c_str(), !sel, style);
+        if (!l2.empty()) renderer.drawText(UI_12_FONT_ID, 44, y + 36, l2.c_str(), !sel, style);
 
         const int mins = std::max(1, static_cast<int>(a.bodyLen / 900));
         char meta[96];
-        std::snprintf(meta, sizeof(meta), "%s%s%s%s · ~%dm", a.isStarred ? "* " : "",
-                      allUnreadMode_ ? (a.sourceName + " · ").c_str() : "", a.date.c_str(),
-                      a.date.empty() ? "Cached" : "", mins);
-        renderer.drawText(UI_10_FONT_ID, 40, y + 46, fitTextWidth(renderer, UI_10_FONT_ID, meta, W - 64).c_str(), !sel);
-        y += 80;
+        std::snprintf(meta, sizeof(meta), "%s%s%s · ~%dm", a.isStarred ? "* " : "",
+                      allUnreadMode_ ? (a.sourceName + " · ").c_str() : "",
+                      a.date.empty() ? "Cached" : a.date.c_str(), mins);
+        renderer.drawText(UI_10_FONT_ID, 44, y + 66, fitTextWidth(renderer, UI_10_FONT_ID, meta, W - 72).c_str(), !sel);
+        y += rowH;
       }
     }
+    renderer.drawText(UI_10_FONT_ID, 20, H - 80, "Left: Read/Unread | Right: Star", true);
     const auto labels = mappedInput.mapLabels("Back", "Read", "Prev", "Next");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (showQr_) {
