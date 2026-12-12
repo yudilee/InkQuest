@@ -38,6 +38,7 @@
 - **Ren'Py (`.vnpack` v1):** Streaming 4-level grayscale backgrounds & sprites with FAT32 cluster-walk seek optimization for large 500 MB+ packs, Start Menu / Chapter Select, Gallery, Auto-Skip, Quick-Save, nameplate styling, and periodic ghosting cleanup.
 - **ChoiceScript (`.vnpack` v2):** ChoiceScript v2 VM (`CsVm`) supporting `*image`, `choicescript_stats`, percent expressions, dual-handle streaming, proportional image scaling, and 1-tap front-button navigation.
 - **12-Slot Save/Load:** Scene-capture thumbnails, text snippets, overwrite confirmation, and Home/Library carousel integration.
+- **Game Converter:** Use [**vnpack-studio**](https://github.com/yudilee/vnpack-studio) (Linux / Windows / macOS GUI + CLI converters) to pack your Ren'Py or ChoiceScript games into `.vnpack` files.
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
 - **7-Tool Toolbar:** Feed, Clean, Filter/Decor (Castle, Treasure Chest, Both), Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
