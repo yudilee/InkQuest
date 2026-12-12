@@ -77,4 +77,5 @@ pio run -e simulator
 
 ## Credits
 
-Based on [CrossInk](https://github.com/uxjulia/CrossInk) (`v2.0.0`).
+Based on [CrossInk](https://github.com/uxjulia/CrossInk) (`v2.0.0`).  
+Built using **Antigravity** and **Hermes** powered by **DeepSeek**.
