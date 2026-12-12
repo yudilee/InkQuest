@@ -52,12 +52,14 @@
 #include "WebDAVHandler.h"
 #include "WifiCredentialStore.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
+#include "activities/plugins/RssStore.h"
 #include "components/HeaderDate.h"
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
 #include "html/LogoPng.generated.h"
 #include "html/PluginHostJs.generated.h"
+#include "html/RssPageHtml.generated.h"
 #include "html/SettingsPageHtml.generated.h"
 #include "html/StyleCss.generated.h"
 #include "html/js/jszip_minJs.generated.h"
@@ -529,7 +531,8 @@ void CrossPointWebServer::begin() {
       });
   server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
   server->on("/rss", HTTP_GET, [this] { handleRssPage(); });
-  server->on("/rss", HTTP_POST, [this] { handleRssSave(); });
+  server->on("/api/rss/feeds", HTTP_GET, [this] { handleRssFeedsGet(); });
+  server->on("/api/rss/feeds", HTTP_POST, [this] { handleRssSave(); });
   server->on("/api/files", HTTP_GET, [this] { handleFileListData(); });
   server->on("/download", HTTP_GET, [this] { handleDownload(); });
 
@@ -2943,34 +2946,28 @@ void CrossPointWebServer::releasePluginRequest() {
 }
 
 void CrossPointWebServer::handleRssPage() const {
-  const char* path = Storage.exists("/rss/feeds.txt") ? "/rss/feeds.txt" : "/.crosspoint/rss/feeds.txt";
-  std::string content;
-  HalFile rf;
-  if (Storage.openFileForRead("WEB", path, rf)) {
-    char buf[512];
-    int n = 0;
-    while ((n = rf.read(buf, sizeof(buf))) > 0 && content.size() < 12288) {
-      content.append(buf, static_cast<size_t>(n));
-    }
-    rf.close();
+  sendStaticContent(server.get(), RssPageHtml, sizeof(RssPageHtml), RssPageHtmlETag);
+}
+
+void CrossPointWebServer::handleRssFeedsGet() const {
+  std::vector<rss::FeedConfig> feeds;
+  rss::loadFeedsConfig(feeds);
+  JsonDocument doc;
+  JsonArray arr = doc["feeds"].to<JsonArray>();
+  for (const auto& f : feeds) {
+    JsonObject obj = arr.add<JsonObject>();
+    obj["name"] = f.name;
+    obj["url"] = f.url;
+    obj["max"] = f.maxItems;
+    obj["full"] = f.fetchFull ? 1 : 0;
+    obj["keep"] = f.keepDays;
+    obj["total"] = f.cachedCount;
+    obj["unread"] = f.unreadCount;
+    obj["error"] = f.lastError;
   }
-  std::string html =
-      "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-      "<title>CrossInk RSS Feeds</title><style>body{font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px}"
-      "textarea{width:100%;height:280px;font-family:monospace;padding:8px}button{padding:10px 18px;font-size:16px}</style>"
-      "</head><body><h2>CrossInk RSS Feeds</h2><p>One feed per line: <code>Name|https://example.com/rss.xml</code></p>";
-  if (server->hasArg("saved")) {
-    html += "<p style='color:green;font-weight:bold'>Saved to /rss/feeds.txt!</p>";
-  }
-  html += "<form method='POST' action='/rss'><textarea name='feeds'>";
-  for (char c : content) {
-    if (c == '&') html += "&amp;";
-    else if (c == '<') html += "&lt;";
-    else if (c == '>') html += "&gt;";
-    else html.push_back(c);
-  }
-  html += "</textarea><br><br><button type='submit'>Save Feeds</button> <a href='/'>Back</a></form></body></html>";
-  server->send(200, "text/html", html.c_str());
+  String out;
+  serializeJson(doc, out);
+  server->send(200, "application/json", out);
 }
 
 void CrossPointWebServer::handleRssSave() {
@@ -2987,6 +2984,5 @@ void CrossPointWebServer::handleRssSave() {
   }
   wf.write(body.c_str(), body.length());
   wf.close();
-  server->sendHeader("Location", "/rss?saved=1");
-  server->send(303, "text/plain", "Saved");
+  server->send(200, "application/json", "{\"ok\":true}");
 }

@@ -594,7 +594,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerFrontButtonLeft = FRONT_HW_LEFT;
   uint8_t readerFrontButtonRight = FRONT_HW_RIGHT;
   // Reader font settings
-  uint8_t fontFamily = LEXENDDECA;
+  uint8_t fontFamily = BITTER;
   // The physical reader size selected by the user. Built-in and SD-card font
   // families resolve this to their closest available file.
   uint8_t readerFontPointSize = 14;

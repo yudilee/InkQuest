@@ -13,7 +13,10 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <unordered_set>
 
+#include "CrossPointSettings.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -21,56 +24,25 @@
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
 #include "util/HtmlToPlainText.h"
+#include "util/QrUtils.h"
 
 namespace {
-constexpr char kRssDir[] = "/.crosspoint/rss";
-constexpr char kFeedsUserPath[] = "/rss/feeds.txt";
-constexpr char kFeedsDefaultPath[] = "/.crosspoint/rss/feeds.txt";
 constexpr char kTempXmlPath[] = "/.crosspoint/rss/tmp_feed.xml";
 constexpr char kTempArtPath[] = "/.crosspoint/rss/tmp_art.html";
-constexpr char kDatMagic2[4] = {'R', 'S', 'S', '2'};
-constexpr uint16_t kMaxArticlesPerFeed = 20;
 constexpr size_t kMaxBodyBytes = 4096;
 
-std::string trimCopy(const std::string& s) {
-  size_t b = 0;
-  while (b < s.size() && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) ++b;
-  size_t e = s.size();
-  while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n')) --e;
-  return s.substr(b, e - b);
-}
+struct StoredArticle {
+  uint64_t idHash = 0;
+  uint64_t syncedSec = 0;
+  std::string title;
+  std::string date;
+  std::string link;
+  std::string body;
+};
 
 std::string toLowerAscii(std::string s) {
   for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
-}
-
-std::string datPathForIndex(int idx) {
-  char buf[48];
-  std::snprintf(buf, sizeof(buf), "%s/feed_%d.dat", kRssDir, idx);
-  return buf;
-}
-
-std::string readMaskPathForIndex(int idx) {
-  char buf[48];
-  std::snprintf(buf, sizeof(buf), "%s/feed_%d.read", kRssDir, idx);
-  return buf;
-}
-
-uint32_t loadReadMask(int idx) {
-  HalFile f;
-  if (!Storage.openFileForRead("RSS", readMaskPathForIndex(idx), f)) return 0;
-  uint32_t mask = 0;
-  if (f.read(&mask, 4) != 4) mask = 0;
-  f.close();
-  return mask;
-}
-
-void saveReadMask(int idx, uint32_t mask) {
-  HalFile f;
-  if (!Storage.openFileForWrite("RSS", readMaskPathForIndex(idx), f)) return;
-  f.write(&mask, 4);
-  f.close();
 }
 
 std::string extractHrefAttr(const std::string& rawTag) {
@@ -82,28 +54,9 @@ std::string extractHrefAttr(const std::string& rawTag) {
   const char q = rawTag[p];
   if (q == '"' || q == '\'') {
     const size_t e = rawTag.find(q, p + 1);
-    if (e != std::string::npos) return trimCopy(rawTag.substr(p + 1, e - (p + 1)));
+    if (e != std::string::npos) return rss::trimCopy(rawTag.substr(p + 1, e - (p + 1)));
   }
   return "";
-}
-
-void readFeedCounts(int idx, uint16_t& outTotal, uint16_t& outUnread) {
-  outTotal = 0;
-  outUnread = 0;
-  HalFile f;
-  if (!Storage.openFileForRead("RSS", datPathForIndex(idx), f)) return;
-  char magic[4];
-  uint16_t count = 0;
-  if (f.read(magic, 4) != 4 || std::memcmp(magic, kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
-    f.close();
-    return;
-  }
-  f.close();
-  outTotal = std::min<uint16_t>(count, kMaxArticlesPerFeed);
-  const uint32_t mask = loadReadMask(idx);
-  for (uint16_t i = 0; i < outTotal; ++i) {
-    if ((mask & (1u << i)) == 0) ++outUnread;
-  }
 }
 
 std::string fitTextWidth(GfxRenderer& r, int fontId, const std::string& text, int maxW,
@@ -114,6 +67,41 @@ std::string fitTextWidth(GfxRenderer& r, int fontId, const std::string& text, in
     out.pop_back();
   }
   return out + "...";
+}
+
+void wrapTwoLines(GfxRenderer& r, int fontId, const std::string& text, int maxW, EpdFontFamily::Style style,
+                  std::string& outLine1, std::string& outLine2) {
+  outLine1.clear();
+  outLine2.clear();
+  size_t i = 0;
+  while (i < text.size()) {
+    while (i < text.size() && text[i] == ' ') ++i;
+    if (i >= text.size()) break;
+    size_t sp = text.find(' ', i);
+    if (sp == std::string::npos) sp = text.size();
+    std::string word = text.substr(i, sp - i);
+    std::string cand = outLine1.empty() ? word : (outLine1 + " " + word);
+    if (!outLine1.empty() && r.getTextWidth(fontId, cand.c_str(), style) > maxW) break;
+    outLine1 = std::move(cand);
+    i = sp + 1;
+    if (r.getTextWidth(fontId, outLine1.c_str(), style) > maxW) break;
+  }
+  if (i < text.size()) {
+    outLine2 = fitTextWidth(r, fontId, rss::trimCopy(text.substr(i)), maxW, style);
+  }
+}
+
+std::string formatAgeAgo(uint64_t syncSec) {
+  if (syncSec == 0) return "";
+  const time_t now = std::time(nullptr);
+  if (now <= 1700000000 || static_cast<uint64_t>(now) < syncSec) return "Synced";
+  const uint64_t diff = static_cast<uint64_t>(now) - syncSec;
+  char buf[24];
+  if (diff < 120) return "Just now";
+  if (diff < 3600) std::snprintf(buf, sizeof(buf), "%um ago", static_cast<unsigned>(diff / 60));
+  else if (diff < 86400) std::snprintf(buf, sizeof(buf), "%uh ago", static_cast<unsigned>(diff / 3600));
+  else std::snprintf(buf, sizeof(buf), "%ud ago", static_cast<unsigned>(diff / 86400));
+  return buf;
 }
 
 std::string fetchShortArticleText(const std::string& url) {
@@ -141,19 +129,72 @@ std::string fetchShortArticleText(const std::string& url) {
   }
   f.close();
   Storage.remove(kTempArtPath);
-  std::string txt = trimCopy(htmlToPlainText(raw, '\0'));
+  std::string txt = rss::trimCopy(htmlToPlainText(raw, '\0'));
   if (txt.size() > kMaxBodyBytes) txt.resize(kMaxBodyBytes);
   return txt;
+}
+
+std::vector<StoredArticle> loadStoredArticles(int feedIdx) {
+  std::vector<StoredArticle> out;
+  HalFile f;
+  if (!Storage.openFileForRead("RSS", rss::datPathForIndex(feedIdx).c_str(), f)) return out;
+  char magic[4];
+  uint16_t count = 0;
+  if (f.read(magic, 4) != 4 || std::memcmp(magic, rss::kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
+    f.close();
+    return out;
+  }
+  uint64_t syncSec = 0;
+  std::string err;
+  rss::loadFeedMeta(feedIdx, syncSec, err);
+
+  for (uint16_t i = 0; i < count && i < rss::kMaxArticlesPerFeed; ++i) {
+    uint8_t flags = 0;
+    uint16_t tLen = 0, dLen = 0, lLen = 0, bLen = 0;
+    if (f.read(&flags, 1) != 1) break;
+    if (f.read(&tLen, 2) != 2) break;
+    std::string title(tLen, '\0');
+    if (tLen > 0 && f.read(&title[0], tLen) != tLen) break;
+    if (f.read(&dLen, 2) != 2) break;
+    std::string date(dLen, '\0');
+    if (dLen > 0 && f.read(&date[0], dLen) != dLen) break;
+    if (f.read(&lLen, 2) != 2) break;
+    std::string link(lLen, '\0');
+    if (lLen > 0 && f.read(&link[0], lLen) != lLen) break;
+    if (f.read(&bLen, 2) != 2) break;
+    std::string body(bLen, '\0');
+    if (bLen > 0 && f.read(&body[0], bLen) != bLen) break;
+
+    StoredArticle a;
+    a.idHash = rss::fnv1a64(link.empty() ? title : link);
+    a.syncedSec = syncSec;
+    a.title = std::move(title);
+    a.date = std::move(date);
+    a.link = std::move(link);
+    a.body = std::move(body);
+    out.push_back(std::move(a));
+  }
+  f.close();
+  return out;
 }
 }  // namespace
 
 RssReaderActivity::RssReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool autoSync)
     : Activity("RssReader", renderer, mappedInput), autoSync_(autoSync) {}
 
+int RssReaderActivity::readerFontId() const {
+  switch (fontStep_) {
+    case 0: return UI_10_FONT_ID;
+    case 1: return SETTINGS.getReaderFontId();
+    case 2: return BITTER_14_FONT_ID;
+    case 3: return BITTER_16_FONT_ID;
+    default: return UI_12_FONT_ID;
+  }
+}
+
 void RssReaderActivity::onEnter() {
   Activity::onEnter();
-  Storage.mkdir(kRssDir);
-  loadFeedsConfig();
+  loadFeeds();
   fullRefreshNext_ = true;
   if (autoSync_) {
     autoSync_ = false;
@@ -171,127 +212,150 @@ void RssReaderActivity::onExit() {
   Activity::onExit();
 }
 
-void RssReaderActivity::loadFeedsConfig() {
-  feeds_.clear();
-  std::string path = Storage.exists(kFeedsUserPath) ? kFeedsUserPath : kFeedsDefaultPath;
-  if (!Storage.exists(path.c_str())) {
-    HalFile wf;
-    if (Storage.openFileForWrite("RSS", kFeedsDefaultPath, wf)) {
-      const char* defaults =
-          "# One feed per line: Name|URL (or just URL)\n"
-          "Hacker News|https://hnrss.org/frontpage\n"
-          "NPR News|https://feeds.npr.org/1001/rss.xml\n"
-          "BBC World|https://feeds.bbci.co.uk/news/world/rss.xml\n";
-      wf.write(defaults, std::strlen(defaults));
-      wf.close();
-    }
-    path = kFeedsDefaultPath;
-  }
-
-  HalFile rf;
-  if (!Storage.openFileForRead("RSS", path, rf)) return;
-  std::string content;
-  char buf[512];
-  int n = 0;
-  while ((n = rf.read(buf, sizeof(buf))) > 0 && content.size() < 16384) {
-    content.append(buf, static_cast<size_t>(n));
-  }
-  rf.close();
-
-  size_t pos = 0;
-  while (pos < content.size()) {
-    size_t nl = content.find('\n', pos);
-    if (nl == std::string::npos) nl = content.size();
-    std::string line = trimCopy(content.substr(pos, nl - pos));
-    pos = nl + 1;
-    if (line.empty() || line[0] == '#') continue;
-
-    FeedConfig cfg;
-    const size_t sep = line.find('|');
-    if (sep != std::string::npos) {
-      cfg.name = trimCopy(line.substr(0, sep));
-      cfg.url = trimCopy(line.substr(sep + 1));
-    } else {
-      cfg.url = line;
-      cfg.name = line;
-    }
-    if (cfg.url.empty()) continue;
-    readFeedCounts(static_cast<int>(feeds_.size()), cfg.cachedCount, cfg.unreadCount);
-    feeds_.push_back(std::move(cfg));
-  }
-  if (feedRow_ > static_cast<int>(feeds_.size())) feedRow_ = 0;
+void RssReaderActivity::loadFeeds() {
+  rss::loadFeedsConfig(feeds_);
+  const int totalRows = 2 + static_cast<int>(feeds_.size());
+  if (feedRow_ >= totalRows) feedRow_ = 0;
 }
 
 void RssReaderActivity::loadFeedArticles(int feedIdx) {
   articles_.clear();
   articleIdx_ = 0;
+  allUnreadMode_ = false;
   if (feedIdx < 0 || feedIdx >= static_cast<int>(feeds_.size())) return;
 
   HalFile f;
-  if (!Storage.openFileForRead("RSS", datPathForIndex(feedIdx), f)) return;
+  if (!Storage.openFileForRead("RSS", rss::datPathForIndex(feedIdx).c_str(), f)) return;
   char magic[4];
   uint16_t count = 0;
-  if (f.read(magic, 4) != 4 || std::memcmp(magic, kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
+  if (f.read(magic, 4) != 4 || std::memcmp(magic, rss::kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
     f.close();
     return;
   }
-  const uint32_t readMask = loadReadMask(feedIdx);
-  for (uint16_t i = 0; i < count && i < kMaxArticlesPerFeed; ++i) {
-    const uint32_t fOff = static_cast<uint32_t>(f.position());
+  const uint64_t readMask = rss::loadMask64(rss::readMaskPathForIndex(feedIdx));
+  const uint64_t starMask = rss::loadMask64(rss::starMaskPathForIndex(feedIdx));
+  for (uint16_t i = 0; i < count && i < rss::kMaxArticlesPerFeed; ++i) {
     uint8_t flags = 0;
     uint16_t tLen = 0, dLen = 0, lLen = 0, bLen = 0;
     if (f.read(&flags, 1) != 1) break;
-
     if (f.read(&tLen, 2) != 2) break;
     std::string title(tLen, '\0');
     if (tLen > 0 && f.read(&title[0], tLen) != tLen) break;
-
     if (f.read(&dLen, 2) != 2) break;
     std::string date(dLen, '\0');
     if (dLen > 0 && f.read(&date[0], dLen) != dLen) break;
-
     if (f.read(&lLen, 2) != 2) break;
     std::string link(lLen, '\0');
     if (lLen > 0 && f.read(&link[0], lLen) != lLen) break;
-
     if (f.read(&bLen, 2) != 2) break;
     const uint32_t bOff = static_cast<uint32_t>(f.position());
     f.seek(bOff + bLen);
 
     ArticleMeta m;
+    m.feedIdx = feedIdx;
+    m.localIdx = i;
+    m.idHash = rss::fnv1a64(link.empty() ? title : link);
+    m.sourceName = feeds_[feedIdx].name;
     m.title = std::move(title);
     m.date = std::move(date);
     m.link = std::move(link);
-    m.flagsOffset = fOff;
     m.bodyOffset = bOff;
     m.bodyLen = bLen;
-    m.isRead = ((readMask & (1u << i)) != 0);
+    m.isRead = ((readMask & (1ULL << i)) != 0);
+    m.isStarred = ((starMask & (1ULL << i)) != 0);
     articles_.push_back(std::move(m));
   }
   f.close();
 }
 
-void RssReaderActivity::markArticleRead(int idx) {
-  if (idx < 0 || idx >= static_cast<int>(articles_.size()) || articles_[idx].isRead) return;
-  articles_[idx].isRead = true;
-  const int feedIdx = feedRow_ - 1;
-  if (feedIdx >= 0 && feedIdx < static_cast<int>(feeds_.size())) {
-    if (feeds_[feedIdx].unreadCount > 0) --feeds_[feedIdx].unreadCount;
-    const uint32_t mask = loadReadMask(feedIdx) | (1u << idx);
-    saveReadMask(feedIdx, mask);
+void RssReaderActivity::loadAllUnreadArticles() {
+  articles_.clear();
+  articleIdx_ = 0;
+  allUnreadMode_ = true;
+  for (int fi = 0; fi < static_cast<int>(feeds_.size()); ++fi) {
+    HalFile f;
+    if (!Storage.openFileForRead("RSS", rss::datPathForIndex(fi).c_str(), f)) continue;
+    char magic[4];
+    uint16_t count = 0;
+    if (f.read(magic, 4) != 4 || std::memcmp(magic, rss::kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
+      f.close();
+      continue;
+    }
+    const uint64_t readMask = rss::loadMask64(rss::readMaskPathForIndex(fi));
+    const uint64_t starMask = rss::loadMask64(rss::starMaskPathForIndex(fi));
+    for (uint16_t i = 0; i < count && i < rss::kMaxArticlesPerFeed; ++i) {
+      uint8_t flags = 0;
+      uint16_t tLen = 0, dLen = 0, lLen = 0, bLen = 0;
+      if (f.read(&flags, 1) != 1) break;
+      if (f.read(&tLen, 2) != 2) break;
+      std::string title(tLen, '\0');
+      if (tLen > 0 && f.read(&title[0], tLen) != tLen) break;
+      if (f.read(&dLen, 2) != 2) break;
+      std::string date(dLen, '\0');
+      if (dLen > 0 && f.read(&date[0], dLen) != dLen) break;
+      if (f.read(&lLen, 2) != 2) break;
+      std::string link(lLen, '\0');
+      if (lLen > 0 && f.read(&link[0], lLen) != lLen) break;
+      if (f.read(&bLen, 2) != 2) break;
+      const uint32_t bOff = static_cast<uint32_t>(f.position());
+      f.seek(bOff + bLen);
+
+      if ((readMask & (1ULL << i)) != 0) continue;  // unread only
+      ArticleMeta m;
+      m.feedIdx = fi;
+      m.localIdx = i;
+      m.idHash = rss::fnv1a64(link.empty() ? title : link);
+      m.sourceName = feeds_[fi].name;
+      m.title = std::move(title);
+      m.date = std::move(date);
+      m.link = std::move(link);
+      m.bodyOffset = bOff;
+      m.bodyLen = bLen;
+      m.isRead = false;
+      m.isStarred = ((starMask & (1ULL << i)) != 0);
+      articles_.push_back(std::move(m));
+      if (articles_.size() >= 60) break;
+    }
+    f.close();
+    if (articles_.size() >= 60) break;
   }
+}
+
+void RssReaderActivity::setArticleRead(int idx, bool read) {
+  if (idx < 0 || idx >= static_cast<int>(articles_.size()) || articles_[idx].isRead == read) return;
+  auto& a = articles_[idx];
+  a.isRead = read;
+  if (a.feedIdx >= 0 && a.feedIdx < static_cast<int>(feeds_.size())) {
+    if (read && feeds_[a.feedIdx].unreadCount > 0) --feeds_[a.feedIdx].unreadCount;
+    else if (!read) ++feeds_[a.feedIdx].unreadCount;
+    uint64_t mask = rss::loadMask64(rss::readMaskPathForIndex(a.feedIdx));
+    if (read) mask |= (1ULL << a.localIdx);
+    else mask &= ~(1ULL << a.localIdx);
+    rss::saveMask64(rss::readMaskPathForIndex(a.feedIdx), mask);
+  }
+}
+
+void RssReaderActivity::toggleArticleStar(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(articles_.size())) return;
+  auto& a = articles_[idx];
+  a.isStarred = !a.isStarred;
+  uint64_t mask = rss::loadMask64(rss::starMaskPathForIndex(a.feedIdx));
+  if (a.isStarred) mask |= (1ULL << a.localIdx);
+  else mask &= ~(1ULL << a.localIdx);
+  rss::saveMask64(rss::starMaskPathForIndex(a.feedIdx), mask);
 }
 
 void RssReaderActivity::openArticle(int idx) {
   if (idx < 0 || idx >= static_cast<int>(articles_.size())) return;
   articleIdx_ = idx;
-  markArticleRead(idx);
+  showQr_ = false;
+  setArticleRead(idx, true);
 
   currentBody_.clear();
   const auto& art = articles_[idx];
   if (art.bodyLen > 0) {
     HalFile f;
-    if (Storage.openFileForRead("RSS", datPathForIndex(feedRow_ - 1), f)) {
+    if (Storage.openFileForRead("RSS", rss::datPathForIndex(art.feedIdx).c_str(), f)) {
       f.seek(art.bodyOffset);
       currentBody_.resize(art.bodyLen);
       const int rd = f.read(&currentBody_[0], art.bodyLen);
@@ -301,7 +365,11 @@ void RssReaderActivity::openArticle(int idx) {
   }
   if (currentBody_.empty()) currentBody_ = "(No article text in feed.)";
   paginateCurrentArticle();
-  pageIdx_ = 0;
+
+  auto it = savedPages_.find(art.idHash);
+  const int totalPages = std::max(1, (static_cast<int>(wrappedLines_.size()) + linesPerPage_ - 1) / linesPerPage_);
+  pageIdx_ = (it != savedPages_.end() && it->second < totalPages) ? it->second : 0;
+  pageTurns_ = 0;
   view_ = View::READER;
   fullRefreshNext_ = true;
   requestUpdate();
@@ -309,17 +377,21 @@ void RssReaderActivity::openArticle(int idx) {
 
 void RssReaderActivity::paginateCurrentArticle() {
   wrappedLines_.clear();
-  const int fontId = largeFont_ ? UI_12_FONT_ID : UI_10_FONT_ID;
+  const int fontId = readerFontId();
   const int maxW = renderer.getScreenWidth() - 40;
-  const int bodyH = renderer.getScreenHeight() - 140;
+  const int bodyH = renderer.getScreenHeight() - 196;
   const int lineH = renderer.getLineHeight(fontId) + 4;
-  linesPerPage_ = std::max(8, bodyH / std::max(14, lineH));
+  linesPerPage_ = std::max(6, bodyH / std::max(14, lineH));
 
-  // Prepend full wrapped title + date on Page 1
   std::string fullText;
   if (articleIdx_ >= 0 && articleIdx_ < static_cast<int>(articles_.size())) {
-    fullText = articles_[articleIdx_].title + "\n";
-    if (!articles_[articleIdx_].date.empty()) fullText += articles_[articleIdx_].date + "\n";
+    const auto& a = articles_[articleIdx_];
+    fullText = a.title + "\n";
+    if (!a.sourceName.empty() || !a.date.empty()) {
+      fullText += a.sourceName;
+      if (!a.sourceName.empty() && !a.date.empty()) fullText += " · ";
+      fullText += a.date + "\n";
+    }
     fullText += "---\n";
   }
   fullText += currentBody_;
@@ -375,7 +447,9 @@ void RssReaderActivity::startSync() {
       return;
     }
     syncing_ = true;
-    statusMsg_ = "Connecting Wi-Fi...";
+    syncDone_ = 0;
+    syncTotal_ = static_cast<int>(feeds_.size());
+    syncFeedName_ = "Connecting Wi-Fi...";
     requestUpdate();
     startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, true),
                            [this](const ActivityResult& result) { onWifiComplete(!result.isCancelled); });
@@ -393,6 +467,7 @@ void RssReaderActivity::onWifiComplete(bool connected) {
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
 #endif
+    fullRefreshNext_ = true;
     requestUpdate();
     return;
   }
@@ -401,12 +476,16 @@ void RssReaderActivity::onWifiComplete(bool connected) {
 
 void RssReaderActivity::syncAllFeeds() {
   syncing_ = true;
+  syncDone_ = 0;
+  syncTotal_ = static_cast<int>(feeds_.size());
   int okFeeds = 0;
-  for (size_t i = 0; i < feeds_.size(); ++i) {
-    char msg[64];
-    std::snprintf(msg, sizeof(msg), "Syncing %u/%u...", static_cast<unsigned>(i + 1),
-                  static_cast<unsigned>(feeds_.size()));
-    statusMsg_ = msg;
+  uint16_t totalNew = 0;
+  const time_t nowT = std::time(nullptr);
+  const uint64_t nowSec = (nowT > 1700000000) ? static_cast<uint64_t>(nowT) : 0;
+
+  for (int i = 0; i < static_cast<int>(feeds_.size()); ++i) {
+    syncDone_ = i;
+    syncFeedName_ = feeds_[i].name;
     requestUpdate();
 
     Storage.remove(kTempXmlPath);
@@ -414,17 +493,27 @@ void RssReaderActivity::syncAllFeeds() {
     opts.transport = (feeds_[i].url.rfind("https://", 0) == 0) ? HttpDownloader::Transport::WOLFSSL
                                                                : HttpDownloader::Transport::ESP_HTTP;
     opts.maxBytes = 256 * 1024;
-    opts.maxAttempts = 3;
+    opts.maxAttempts = 2;
     const auto err = HttpDownloader::downloadToFile(feeds_[i].url, kTempXmlPath, nullptr, nullptr, "", "", opts);
     if (err == HttpDownloader::OK) {
-      uint16_t cnt = 0, unread = 0;
-      if (parseRssXmlToDat(kTempXmlPath, datPathForIndex(static_cast<int>(i)), cnt, unread, true)) {
-        Storage.remove(readMaskPathForIndex(static_cast<int>(i)).c_str());
+      uint16_t cnt = 0, unread = 0, newItems = 0;
+      if (parseAndMergeFeed(i, kTempXmlPath, cnt, unread, newItems)) {
         feeds_[i].cachedCount = cnt;
         feeds_[i].unreadCount = unread;
+        feeds_[i].lastSyncSec = nowSec;
+        feeds_[i].lastError = "OK";
+        rss::saveFeedMeta(i, nowSec, "OK");
+        totalNew += newItems;
         ++okFeeds;
+      } else {
+        feeds_[i].lastError = "Parse error";
+        rss::saveFeedMeta(i, feeds_[i].lastSyncSec, "Parse error");
       }
     } else {
+      char ebuf[24];
+      std::snprintf(ebuf, sizeof(ebuf), "Err %d", static_cast<int>(err));
+      feeds_[i].lastError = ebuf;
+      rss::saveFeedMeta(i, feeds_[i].lastSyncSec, ebuf);
       LOG_ERR("RSS", "Download failed (%d) for %s", static_cast<int>(err), feeds_[i].url.c_str());
     }
     Storage.remove(kTempXmlPath);
@@ -436,36 +525,33 @@ void RssReaderActivity::syncAllFeeds() {
 #endif
   syncing_ = false;
   char doneMsg[64];
-  std::snprintf(doneMsg, sizeof(doneMsg), "Synced %d/%u feeds (Wi-Fi OFF)", okFeeds,
-                static_cast<unsigned>(feeds_.size()));
+  std::snprintf(doneMsg, sizeof(doneMsg), "Synced %d/%d (+%u new, Wi-Fi OFF)", okFeeds, syncTotal_,
+                static_cast<unsigned>(totalNew));
   statusMsg_ = doneMsg;
   fullRefreshNext_ = true;
   requestUpdate();
 }
 
-bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::string& datPath, uint16_t& outCount,
-                                         uint16_t& outUnread, bool fetchShortLinks) const {
-  outCount = 0;
+bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPath, uint16_t& outTotal,
+                                          uint16_t& outUnread, uint16_t& outNew) const {
+  outTotal = 0;
   outUnread = 0;
+  outNew = 0;
+  if (feedIdx < 0 || feedIdx >= static_cast<int>(feeds_.size())) return false;
+  const auto& cfg = feeds_[feedIdx];
+
   HalFile rf;
-  if (!Storage.openFileForRead("RSS", xmlPath, rf)) return false;
+  if (!Storage.openFileForRead("RSS", xmlPath.c_str(), rf)) return false;
 
-  struct RawArt {
-    std::string title;
-    std::string date;
-    std::string link;
-    std::string body;
-  };
-  std::vector<RawArt> parsed;
-  parsed.reserve(kMaxArticlesPerFeed);
+  std::vector<StoredArticle> fresh;
+  fresh.reserve(cfg.maxItems);
 
-  bool inItem = false;
-  bool inTag = false;
-  bool inCdata = false;
-  std::string curTag;
-  std::string activeField;
-  std::string fieldBuf;
-  RawArt cur;
+  bool inItem = false, inTag = false, inCdata = false;
+  std::string curTag, activeField, fieldBuf;
+  StoredArticle cur;
+
+  const time_t nowT = std::time(nullptr);
+  const uint64_t nowSec = (nowT > 1700000000) ? static_cast<uint64_t>(nowT) : 0;
 
   auto finishField = [&]() {
     if (!inItem || activeField.empty()) {
@@ -474,17 +560,17 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
       return;
     }
     if (activeField == "title") {
-      if (cur.title.empty()) cur.title = trimCopy(htmlToPlainText(fieldBuf, '\0'));
+      if (cur.title.empty()) cur.title = rss::trimCopy(htmlToPlainText(fieldBuf, '\0'));
     } else if (activeField == "link") {
-      if (cur.link.empty()) cur.link = trimCopy(fieldBuf);
+      if (cur.link.empty()) cur.link = rss::trimCopy(fieldBuf);
     } else if (activeField == "pubdate" || activeField == "updated" || activeField == "published") {
       if (cur.date.empty()) {
-        cur.date = trimCopy(htmlToPlainText(fieldBuf, '\0'));
+        cur.date = rss::trimCopy(htmlToPlainText(fieldBuf, '\0'));
         if (cur.date.size() > 22) cur.date.resize(22);
       }
     } else if (activeField == "content:encoded" || activeField == "content" || activeField == "description" ||
                activeField == "summary") {
-      std::string txt = trimCopy(htmlToPlainText(fieldBuf, '\0'));
+      std::string txt = rss::trimCopy(htmlToPlainText(fieldBuf, '\0'));
       if (txt.size() > cur.body.size()) {
         if (txt.size() > kMaxBodyBytes) txt.resize(kMaxBodyBytes);
         cur.body = std::move(txt);
@@ -496,7 +582,7 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
 
   char chunk[1024];
   int rd = 0;
-  while ((rd = rf.read(chunk, sizeof(chunk))) > 0 && parsed.size() < kMaxArticlesPerFeed) {
+  while ((rd = rf.read(chunk, sizeof(chunk))) > 0 && fresh.size() < cfg.maxItems) {
     for (int i = 0; i < rd; ++i) {
       const char c = chunk[i];
       if (inCdata) {
@@ -537,19 +623,23 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
         if (c == '>') {
           inTag = false;
           curTag.pop_back();
-          std::string tag = trimCopy(curTag);
+          std::string tag = rss::trimCopy(curTag);
           const size_t sp = tag.find_first_of(" \t\r\n");
           if (sp != std::string::npos) tag.resize(sp);
           tag = toLowerAscii(tag);
 
           if (tag == "item" || tag == "entry") {
             inItem = true;
-            cur = RawArt{};
+            cur = StoredArticle{};
+            cur.syncedSec = nowSec;
             activeField.clear();
             fieldBuf.clear();
           } else if (tag == "/item" || tag == "/entry") {
             finishField();
-            if (!cur.title.empty()) parsed.push_back(std::move(cur));
+            if (!cur.title.empty()) {
+              cur.idHash = rss::fnv1a64(cur.link.empty() ? cur.title : cur.link);
+              fresh.push_back(std::move(cur));
+            }
             inItem = false;
           } else if (inItem) {
             if (!tag.empty() && tag[0] == '/') {
@@ -581,11 +671,21 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
   }
   rf.close();
 
-  if (fetchShortLinks) {
+  // Preserve read & starred hashes from existing cache
+  const auto existing = loadStoredArticles(feedIdx);
+  const uint64_t oldReadMask = rss::loadMask64(rss::readMaskPathForIndex(feedIdx));
+  const uint64_t oldStarMask = rss::loadMask64(rss::starMaskPathForIndex(feedIdx));
+  std::unordered_set<uint64_t> readSet, starSet, seenSet;
+  for (size_t i = 0; i < existing.size(); ++i) {
+    if (oldReadMask & (1ULL << i)) readSet.insert(existing[i].idHash);
+    if (oldStarMask & (1ULL << i)) starSet.insert(existing[i].idHash);
+  }
+
+  if (cfg.fetchFull) {
     int fetched = 0;
-    for (auto& a : parsed) {
+    for (auto& a : fresh) {
       if (fetched >= 5) break;
-      if (a.body.size() < 240 && !a.link.empty()) {
+      if (a.body.size() < 240 && !a.link.empty() && readSet.find(a.idHash) == readSet.end()) {
         std::string full = fetchShortArticleText(a.link);
         if (full.size() > a.body.size()) a.body = std::move(full);
         ++fetched;
@@ -593,13 +693,38 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
     }
   }
 
+  std::vector<StoredArticle> merged;
+  merged.reserve(cfg.maxItems);
+  for (auto& a : fresh) {
+    if (seenSet.insert(a.idHash).second) {
+      if (readSet.find(a.idHash) == readSet.end()) ++outNew;
+      merged.push_back(std::move(a));
+    }
+  }
+  const uint64_t maxAgeSec = static_cast<uint64_t>(cfg.keepDays) * 86400ULL;
+  for (const auto& old : existing) {
+    if (merged.size() >= cfg.maxItems) break;
+    if (!seenSet.insert(old.idHash).second) continue;
+    const bool starred = (starSet.find(old.idHash) != starSet.end());
+    if (!starred && nowSec > 0 && old.syncedSec > 0 && (nowSec - old.syncedSec) > maxAgeSec) continue;
+    merged.push_back(old);
+  }
+
   HalFile wf;
-  if (!Storage.openFileForWrite("RSS", datPath, wf)) return false;
-  wf.write(kDatMagic2, 4);
-  const uint16_t count = static_cast<uint16_t>(parsed.size());
+  if (!Storage.openFileForWrite("RSS", rss::datPathForIndex(feedIdx).c_str(), wf)) return false;
+  wf.write(rss::kDatMagic2, 4);
+  const uint16_t count = static_cast<uint16_t>(merged.size());
   wf.write(&count, 2);
-  for (const auto& a : parsed) {
-    const uint8_t flags = 0;  // unread
+
+  uint64_t newReadMask = 0;
+  uint64_t newStarMask = 0;
+  for (uint16_t i = 0; i < count; ++i) {
+    const auto& a = merged[i];
+    if (readSet.find(a.idHash) != readSet.end()) newReadMask |= (1ULL << i);
+    else ++outUnread;
+    if (starSet.find(a.idHash) != starSet.end()) newStarMask |= (1ULL << i);
+
+    const uint8_t flags = 0;
     const uint16_t tLen = static_cast<uint16_t>(std::min<size_t>(a.title.size(), 256));
     const uint16_t dLen = static_cast<uint16_t>(std::min<size_t>(a.date.size(), 64));
     const uint16_t lLen = static_cast<uint16_t>(std::min<size_t>(a.link.size(), 256));
@@ -615,8 +740,9 @@ bool RssReaderActivity::parseRssXmlToDat(const std::string& xmlPath, const std::
     if (bLen > 0) wf.write(a.body.data(), bLen);
   }
   wf.close();
-  outCount = count;
-  outUnread = count;
+  rss::saveMask64(rss::readMaskPathForIndex(feedIdx), newReadMask);
+  rss::saveMask64(rss::starMaskPathForIndex(feedIdx), newStarMask);
+  outTotal = count;
   return true;
 }
 
@@ -625,7 +751,11 @@ void RssReaderActivity::loop() {
   using B = MappedInputManager::Button;
 
   if (mappedInput.wasReleased(B::Back)) {
-    if (view_ == View::READER) {
+    if (showQr_) {
+      showQr_ = false;
+      fullRefreshNext_ = true;
+      requestUpdate();
+    } else if (view_ == View::READER) {
       view_ = View::ARTICLES;
       fullRefreshNext_ = true;
       requestUpdate();
@@ -640,7 +770,7 @@ void RssReaderActivity::loop() {
   }
 
   if (view_ == View::FEEDS) {
-    const int totalRows = 1 + static_cast<int>(feeds_.size());
+    const int totalRows = 2 + static_cast<int>(feeds_.size());
     if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack)) {
       feedRow_ = (feedRow_ + totalRows - 1) % totalRows;
       requestUpdate();
@@ -649,11 +779,29 @@ void RssReaderActivity::loop() {
       requestUpdate();
     } else if (mappedInput.wasReleased(B::Right)) {
       startSync();
+    } else if (mappedInput.isPressed(B::Confirm) && mappedInput.getHeldTime() >= 600 && !confirmHoldHandled_ &&
+               feedRow_ >= 2) {
+      confirmHoldHandled_ = true;
+      // Mark entire feed as read
+      const int fi = feedRow_ - 2;
+      rss::saveMask64(rss::readMaskPathForIndex(fi), ~0ULL);
+      feeds_[fi].unreadCount = 0;
+      statusMsg_ = "Marked all read: " + feeds_[fi].name;
+      requestUpdate();
     } else if (mappedInput.wasReleased(B::Confirm)) {
+      if (confirmHoldHandled_) {
+        confirmHoldHandled_ = false;
+        return;
+      }
       if (feedRow_ == 0) {
         startSync();
+      } else if (feedRow_ == 1) {
+        loadAllUnreadArticles();
+        view_ = View::ARTICLES;
+        fullRefreshNext_ = true;
+        requestUpdate();
       } else {
-        loadFeedArticles(feedRow_ - 1);
+        loadFeedArticles(feedRow_ - 2);
         view_ = View::ARTICLES;
         fullRefreshNext_ = true;
         requestUpdate();
@@ -670,6 +818,14 @@ void RssReaderActivity::loop() {
     } else if (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward)) {
       if (!articles_.empty()) articleIdx_ = (articleIdx_ + 1) % static_cast<int>(articles_.size());
       requestUpdate();
+    } else if (mappedInput.wasReleased(B::Right)) {
+      toggleArticleStar(articleIdx_);
+      requestUpdate();
+    } else if (mappedInput.wasReleased(B::Left)) {
+      if (!articles_.empty()) {
+        setArticleRead(articleIdx_, !articles_[articleIdx_].isRead);
+        requestUpdate();
+      }
     } else if (mappedInput.wasReleased(B::Confirm)) {
       openArticle(articleIdx_);
     }
@@ -677,22 +833,48 @@ void RssReaderActivity::loop() {
   }
 
   // View::READER
+  if (showQr_) {
+    if (mappedInput.wasReleased(B::Confirm)) {
+      showQr_ = false;
+      fullRefreshNext_ = true;
+      requestUpdate();
+    }
+    return;
+  }
+
   const int totalPages = std::max(1, (static_cast<int>(wrappedLines_.size()) + linesPerPage_ - 1) / linesPerPage_);
   if (mappedInput.wasReleased(B::PageBack) || mappedInput.wasReleased(B::Up)) {
     if (pageIdx_ > 0) {
       --pageIdx_;
+      savedPages_[articles_[articleIdx_].idHash] = pageIdx_;
+      if ((++pageTurns_ % 5) == 0) fullRefreshNext_ = true;
       requestUpdate();
     }
   } else if (mappedInput.wasReleased(B::PageForward) || mappedInput.wasReleased(B::Down)) {
     if (pageIdx_ + 1 < totalPages) {
       ++pageIdx_;
+      savedPages_[articles_[articleIdx_].idHash] = pageIdx_;
+      if ((++pageTurns_ % 5) == 0) fullRefreshNext_ = true;
+      requestUpdate();
+    }
+  } else if (mappedInput.isPressed(B::Confirm) && mappedInput.getHeldTime() >= 600 && !confirmHoldHandled_) {
+    confirmHoldHandled_ = true;
+    if (!articles_[articleIdx_].link.empty()) {
+      showQr_ = true;
+      fullRefreshNext_ = true;
       requestUpdate();
     }
   } else if (mappedInput.wasReleased(B::Confirm)) {
-    largeFont_ = !largeFont_;
+    if (confirmHoldHandled_) {
+      confirmHoldHandled_ = false;
+      return;
+    }
+    fontStep_ = (fontStep_ + 1) % 4;
     paginateCurrentArticle();
     const int newPages = std::max(1, (static_cast<int>(wrappedLines_.size()) + linesPerPage_ - 1) / linesPerPage_);
     if (pageIdx_ >= newPages) pageIdx_ = newPages - 1;
+    savedPages_[articles_[articleIdx_].idHash] = pageIdx_;
+    fullRefreshNext_ = true;
     requestUpdate();
   } else if (mappedInput.wasReleased(B::Left)) {
     if (articleIdx_ > 0) openArticle(articleIdx_ - 1);
@@ -706,16 +888,49 @@ void RssReaderActivity::render(RenderLock&&) {
   const int H = renderer.getScreenHeight();
   renderer.clearScreen(0xFF);
 
-  renderer.drawText(UI_12_FONT_ID, 20, 22, "RSS Reader (Offline)", true, EpdFontFamily::BOLD);
+  if (syncing_) {
+    renderer.drawText(UI_12_FONT_ID, 20, 22, "RSS Sync (Wi-Fi)", true, EpdFontFamily::BOLD);
+    renderer.drawLine(16, 54, W - 16, 54, 2, true);
+    renderer.drawRect(24, H / 2 - 70, W - 48, 130, 2, true);
+    char hdr[48];
+    std::snprintf(hdr, sizeof(hdr), "Feed %d of %d", std::min(syncDone_ + 1, std::max(1, syncTotal_)),
+                  std::max(1, syncTotal_));
+    renderer.drawCenteredText(UI_12_FONT_ID, H / 2 - 46, hdr, true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, H / 2 - 12,
+                              fitTextWidth(renderer, UI_10_FONT_ID, syncFeedName_, W - 80).c_str(), true);
+    const int barW = W - 96;
+    renderer.drawRect(48, H / 2 + 22, barW, 16, 1, true);
+    if (syncTotal_ > 0) {
+      const int fillW = (barW * syncDone_) / syncTotal_;
+      if (fillW > 2) renderer.fillRect(50, H / 2 + 24, fillW - 4, 12, true);
+    }
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
+  }
+
+  renderer.drawText(UI_12_FONT_ID, 20, 22, "RSS Reader", true, EpdFontFamily::BOLD);
+  uint32_t totalUnread = 0;
+  uint64_t latestSync = 0;
+  for (const auto& f : feeds_) {
+    totalUnread += f.unreadCount;
+    if (f.lastSyncSec > latestSync) latestSync = f.lastSyncSec;
+  }
+  char hdrRight[48];
+  const std::string ago = formatAgeAgo(latestSync);
+  if (ago.empty()) std::snprintf(hdrRight, sizeof(hdrRight), "%lu new", static_cast<unsigned long>(totalUnread));
+  else std::snprintf(hdrRight, sizeof(hdrRight), "%lu new · %s", static_cast<unsigned long>(totalUnread), ago.c_str());
+  const int hrw = renderer.getTextWidth(UI_10_FONT_ID, hdrRight);
+  renderer.drawText(UI_10_FONT_ID, W - 20 - hrw, 26, hdrRight, true);
   renderer.drawLine(16, 54, W - 16, 54, 2, true);
 
   if (view_ == View::FEEDS) {
     int y = 66;
     if (!statusMsg_.empty()) {
-      renderer.drawText(UI_10_FONT_ID, 20, y, statusMsg_.c_str(), true, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, 20, y, fitTextWidth(renderer, UI_10_FONT_ID, statusMsg_, W - 40).c_str(), true,
+                        EpdFontFamily::BOLD);
       y += 28;
     }
-    const int totalRows = 1 + static_cast<int>(feeds_.size());
+    const int totalRows = 2 + static_cast<int>(feeds_.size());
     const int maxRows = std::max(4, (H - y - 96) / 52);
     const int startRow = (feedRow_ / maxRows) * maxRows;
     for (int r = startRow; r < totalRows && r < startRow + maxRows; ++r) {
@@ -723,48 +938,84 @@ void RssReaderActivity::render(RenderLock&&) {
       if (sel) renderer.fillRect(16, y - 4, W - 32, 46, true);
       if (r == 0) {
         renderer.drawText(UI_12_FONT_ID, 26, y, "[ Sync All Feeds (Wi-Fi) ]", !sel, EpdFontFamily::BOLD);
+      } else if (r == 1) {
+        char au[40];
+        std::snprintf(au, sizeof(au), "[ All Unread (%lu) ]", static_cast<unsigned long>(totalUnread));
+        renderer.drawText(UI_12_FONT_ID, 26, y, au, !sel, EpdFontFamily::BOLD);
       } else {
-        const auto& fd = feeds_[r - 1];
-        const std::string title = fitTextWidth(renderer, UI_12_FONT_ID, fd.name, W - 165, EpdFontFamily::BOLD);
+        const auto& fd = feeds_[r - 2];
+        const bool hasErr = !fd.lastError.empty() && fd.lastError != "OK";
+        const std::string label = (hasErr ? "! " : "") + fd.name;
+        const std::string title = fitTextWidth(renderer, UI_12_FONT_ID, label, W - 150, EpdFontFamily::BOLD);
         renderer.drawText(UI_12_FONT_ID, 26, y, title.c_str(), !sel, EpdFontFamily::BOLD);
-        char cnt[32];
-        std::snprintf(cnt, sizeof(cnt), "%u new / %u", static_cast<unsigned>(fd.unreadCount),
-                      static_cast<unsigned>(fd.cachedCount));
-        const int cw = renderer.getTextWidth(UI_10_FONT_ID, cnt);
-        renderer.drawText(UI_10_FONT_ID, W - 26 - cw, y + 4, cnt, !sel);
+
+        // Filled pill badge for unread count
+        char badge[16];
+        std::snprintf(badge, sizeof(badge), "%u", static_cast<unsigned>(fd.unreadCount));
+        const int bw = std::max(26, renderer.getTextWidth(UI_10_FONT_ID, badge, EpdFontFamily::BOLD) + 14);
+        const int bx = W - 26 - bw;
+        if (fd.unreadCount > 0) {
+          renderer.fillRoundedRect(bx, y + 2, bw, 24, 10, sel ? Color::White : Color::Black);
+          const int tw = renderer.getTextWidth(UI_10_FONT_ID, badge, EpdFontFamily::BOLD);
+          renderer.drawText(UI_10_FONT_ID, bx + (bw - tw) / 2, y + 4, badge, sel, EpdFontFamily::BOLD);
+        } else {
+          renderer.drawText(UI_10_FONT_ID, bx + 6, y + 4, "0", !sel);
+        }
       }
       y += 52;
     }
-    renderer.drawText(UI_10_FONT_ID, 20, H - 84, "Web Editor: /rss | SD: /rss/feeds.txt", true);
+    renderer.drawText(UI_10_FONT_ID, 20, H - 84, "Web: http://<ip>/rss | Hold Select: Mark Read", true);
     const auto labels = mappedInput.mapLabels("Back", feedRow_ == 0 ? "Sync" : "Open", "Prev", "Next");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (view_ == View::ARTICLES) {
-    const int fi = feedRow_ - 1;
-    const char* fname = (fi >= 0 && fi < static_cast<int>(feeds_.size())) ? feeds_[fi].name.c_str() : "";
-    renderer.drawText(UI_10_FONT_ID, 20, 62,
-                      fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 40, EpdFontFamily::BOLD).c_str(), true,
-                      EpdFontFamily::BOLD);
+    const std::string fname =
+        allUnreadMode_ ? "All Unread" : ((feedRow_ >= 2 && feedRow_ - 2 < static_cast<int>(feeds_.size())) ? feeds_[feedRow_ - 2].name : "");
+    const int maxVisible = std::max(3, (H - 170) / 80);
+    const int totalListPages = std::max(1, (static_cast<int>(articles_.size()) + maxVisible - 1) / maxVisible);
+    const int curListPage = (articleIdx_ / maxVisible) + 1;
+    char sub[64];
+    std::snprintf(sub, sizeof(sub), "%s (%d/%d)", fitTextWidth(renderer, UI_10_FONT_ID, fname, W - 120).c_str(),
+                  curListPage, totalListPages);
+    renderer.drawText(UI_10_FONT_ID, 20, 62, sub, true, EpdFontFamily::BOLD);
+
     if (articles_.empty()) {
-      renderer.drawText(UI_12_FONT_ID, 20, 110, "No cached articles yet.", true);
+      renderer.drawText(UI_12_FONT_ID, 20, 110, allUnreadMode_ ? "All caught up!" : "No cached articles yet.", true);
       renderer.drawText(UI_10_FONT_ID, 20, 144, "Go Back and select [ Sync All Feeds ].", true);
     } else {
-      const int maxVisible = std::max(4, (H - 170) / 60);
       const int start = (articleIdx_ / maxVisible) * maxVisible;
-      int y = 94;
+      int y = 92;
       for (int i = start; i < static_cast<int>(articles_.size()) && i < start + maxVisible; ++i) {
+        const auto& a = articles_[i];
         const bool sel = (i == articleIdx_);
-        const auto style = articles_[i].isRead ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD;
-        if (sel) renderer.fillRect(16, y - 4, W - 32, 54, true);
-        const std::string prefix = articles_[i].isRead ? "  " : "* ";
-        const std::string t = fitTextWidth(renderer, UI_12_FONT_ID, prefix + articles_[i].title, W - 52, style);
-        renderer.drawText(UI_12_FONT_ID, 24, y, t.c_str(), !sel, style);
-        if (!articles_[i].date.empty()) {
-          renderer.drawText(UI_10_FONT_ID, 24, y + 26, articles_[i].date.c_str(), !sel);
-        }
-        y += 60;
+        const auto style = a.isRead ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD;
+        if (sel) renderer.fillRect(16, y - 4, W - 32, 74, true);
+
+        // Filled dot for unread
+        if (!a.isRead) renderer.fillRoundedRect(24, y + 6, 8, 8, 4, sel ? Color::White : Color::Black);
+        std::string l1, l2;
+        wrapTwoLines(renderer, UI_12_FONT_ID, a.title, W - 64, style, l1, l2);
+        renderer.drawText(UI_12_FONT_ID, 40, y, l1.c_str(), !sel, style);
+        if (!l2.empty()) renderer.drawText(UI_12_FONT_ID, 40, y + 22, l2.c_str(), !sel, style);
+
+        const int mins = std::max(1, static_cast<int>(a.bodyLen / 900));
+        char meta[96];
+        std::snprintf(meta, sizeof(meta), "%s%s%s%s · ~%dm", a.isStarred ? "* " : "",
+                      allUnreadMode_ ? (a.sourceName + " · ").c_str() : "", a.date.c_str(),
+                      a.date.empty() ? "Cached" : "", mins);
+        renderer.drawText(UI_10_FONT_ID, 40, y + 46, fitTextWidth(renderer, UI_10_FONT_ID, meta, W - 64).c_str(), !sel);
+        y += 80;
       }
     }
     const auto labels = mappedInput.mapLabels("Back", "Read", "Prev", "Next");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else if (showQr_) {
+    const auto& art = articles_[articleIdx_];
+    renderer.drawCenteredText(UI_12_FONT_ID, 74, "Open Article on Phone", true, EpdFontFamily::BOLD);
+    const int qrSize = std::min(W - 100, 260);
+    QrUtils::drawQrCode(renderer, Rect{(W - qrSize) / 2, 124, qrSize, qrSize}, art.link);
+    renderer.drawCenteredText(UI_10_FONT_ID, 124 + qrSize + 20,
+                              fitTextWidth(renderer, UI_10_FONT_ID, art.link, W - 40).c_str(), true);
+    const auto labels = mappedInput.mapLabels("Back", "Close", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else {
     const auto& art = articles_[articleIdx_];
@@ -772,7 +1023,7 @@ void RssReaderActivity::render(RenderLock&&) {
     renderer.drawText(UI_10_FONT_ID, 20, 62, t.c_str(), true, EpdFontFamily::BOLD);
     renderer.drawLine(16, 86, W - 16, 86, 1, true);
 
-    const int fontId = largeFont_ ? UI_12_FONT_ID : UI_10_FONT_ID;
+    const int fontId = readerFontId();
     const int lineH = renderer.getLineHeight(fontId) + 4;
     const int startLine = pageIdx_ * linesPerPage_;
     int y = 96;
@@ -782,9 +1033,21 @@ void RssReaderActivity::render(RenderLock&&) {
     }
 
     const int totalPages = std::max(1, (static_cast<int>(wrappedLines_.size()) + linesPerPage_ - 1) / linesPerPage_);
-    char pg[64];
-    std::snprintf(pg, sizeof(pg), "Art %d/%d | Pg %d/%d | Font:%s", articleIdx_ + 1,
-                  static_cast<int>(articles_.size()), pageIdx_ + 1, totalPages, largeFont_ ? "L" : "S");
+    // Progress bar
+    const int barW = W - 40;
+    renderer.drawRect(20, H - 90, barW, 6, 1, true);
+    const int fillW = (barW * (pageIdx_ + 1)) / totalPages;
+    if (fillW > 2) renderer.fillRect(20, H - 90, fillW, 6, true);
+
+    static const char* kFontLabels[4] = {"S", "Reader", "L", "XL"};
+    char pg[72];
+    if (pageIdx_ + 1 == totalPages && articleIdx_ + 1 < static_cast<int>(articles_.size())) {
+      std::snprintf(pg, sizeof(pg), "Pg %d/%d · Right: Next Art | Font:%s", pageIdx_ + 1, totalPages,
+                    kFontLabels[fontStep_]);
+    } else {
+      std::snprintf(pg, sizeof(pg), "Art %d/%d | Pg %d/%d | Font:%s", articleIdx_ + 1,
+                    static_cast<int>(articles_.size()), pageIdx_ + 1, totalPages, kFontLabels[fontStep_]);
+    }
     renderer.drawText(UI_10_FONT_ID, 20, H - 78, pg, true);
     const auto labels = mappedInput.mapLabels("Back", "Font", "PrevPg", "NextPg");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

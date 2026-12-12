@@ -1,0 +1,32 @@
+<div class="card">
+  <h2>RSS Feeds</h2>
+  <p class="rss-sub">Configure feeds here, then tap <strong>Sync All Feeds</strong> inside <strong>RSS Reader</strong> on your device.</p>
+
+  <form id="addFeedForm" class="rss-form">
+    <input id="feedName" type="text" placeholder="Feed Name (e.g. Hacker News)" required />
+    <input id="feedUrl" type="url" placeholder="https://example.com/rss.xml" required />
+    <div class="rss-opts">
+      <label>Max <select id="feedMax"><option value="10">10</option><option value="20" selected>20</option><option value="40">40</option></select></label>
+      <label><input id="feedFull" type="checkbox" checked /> Fetch full text</label>
+      <label>Keep <select id="feedKeep"><option value="7" selected>7d</option><option value="14">14d</option><option value="30">30d</option></select></label>
+      <button type="submit" id="addBtn">Add Feed</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="rss-bar">
+    <h3>Configured Feeds</h3>
+    <div class="rss-actions">
+      <label class="btn-like">Import OPML<input id="opmlInput" type="file" accept=".opml,.xml" hidden /></label>
+      <button type="button" id="exportOpmlBtn">Export OPML</button>
+      <button type="button" id="saveAllBtn" class="primary">Save Changes</button>
+    </div>
+  </div>
+  <div id="feedList" class="rss-list">Loading...</div>
+</div>
+
+<div class="card">
+  <h3>Starter Catalog</h3>
+  <div id="starterList" class="rss-catalog"></div>
+</div>

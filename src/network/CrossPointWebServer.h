@@ -226,5 +226,6 @@ class CrossPointWebServer {
   void releasePluginRequest();
   void streamFileToClient(HalFile& file) const;
   void handleRssPage() const;
+  void handleRssFeedsGet() const;
   void handleRssSave();
 };

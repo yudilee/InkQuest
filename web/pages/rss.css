@@ -1,0 +1,18 @@
+.rss-sub { color: #555; margin-top: 0; }
+.rss-form { display: flex; flex-direction: column; gap: 8px; }
+.rss-form input[type="text"], .rss-form input[type="url"] { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 100%; box-sizing: border-box; }
+.rss-opts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rss-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.rss-bar h3 { margin: 0; }
+.rss-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-like { display: inline-block; padding: 6px 12px; border: 1px solid #888; border-radius: 4px; cursor: pointer; font-size: 14px; background: #f5f5f5; }
+.rss-list { display: flex; flex-direction: column; gap: 8px; }
+.rss-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; border: 1px solid #ddd; border-radius: 6px; }
+.rss-info { flex: 1 1 220px; min-width: 0; }
+.rss-title { font-weight: 600; }
+.rss-url { font-size: 12px; color: #666; word-break: break-all; }
+.rss-meta { font-size: 12px; color: #444; margin-top: 2px; }
+.rss-err { color: #b00020; font-weight: 600; }
+.rss-row-btns { display: flex; gap: 4px; }
+.rss-catalog { display: flex; flex-wrap: wrap; gap: 6px; }
+button.primary { background: #111; color: #fff; border-color: #111; }
