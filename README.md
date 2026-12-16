@@ -3,7 +3,7 @@
 **InkQuest** is a custom **CrossInk `v2.0.0`** firmware fork for the **Xteink X3 & X4** (ESP32-C3) e-ink readers. It keeps all original CrossInk reading features (EPUB, XTC, TXT, OPDS, KOReader Sync, WebDAV, Plugins) while adding:
 
 1. **Visual Novel & Interactive Fiction Engine (`.vnpack` v1 & v2)** — Ren'Py & ChoiceScript games on e-ink
-2. **E-Ink Virtual Aquarium (`Fish Tank`)** — Read-to-Earn Tamagotchi with Eco refresh & Live Sleep Screen
+2. **E-Ink Virtual Aquarium (`Fish Tank`)** — Read-to-Earn Tamagotchi with Fixed-Species Growth & Live Sleep Screen
 3. **Offline-First RSS Reader & Web Feed Manager** — Wi-Fi sync & auto-disconnect, full-text fetch, and `/rss` web editor
 
 ---
@@ -21,9 +21,9 @@
 | <img src="docs/screenshots/vn_scene.png" width="240" alt="Ren'Py VN Scene" /> | <img src="docs/screenshots/vn_save_slots.png" width="240" alt="12-Slot Save/Load" /> | <img src="docs/screenshots/vn_stats.png" width="240" alt="ChoiceScript Stats" /> |
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
-| Interactive Tank & Species | Live / Static Sleep Screen |
-| :---: | :---: |
-| <img src="docs/screenshots/aquarium.png" width="240" alt="Virtual Aquarium" /> | <img src="docs/screenshots/aquarium_sleep.png" width="240" alt="Aquarium Sleep Screen" /> |
+| Growth-Stage Sprite Sheet (6 species × Egg → Elder × 2 frames) |
+| :---: |
+| <img src="docs/screenshots/fishpet_growth_stages.png" width="420" alt="Growth-stage sprite art sheet" /> |
 
 ### Offline-First RSS Reader
 | Feeds & Unread Badges | Articles List | Paginated Article Reader |
