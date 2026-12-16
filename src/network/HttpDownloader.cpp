@@ -305,8 +305,8 @@ bool prepareResponse(Sink& sink, int status, std::string_view range, bool hasLen
 }
 
 void setRequestHeaders(esp_http_client_handle_t client, const std::string& username, const std::string& password,
-                       size_t resumeOffset, bool sendAuthorization) {
-  esp_http_client_set_header(client, "User-Agent", AppVersion::userAgent());
+                       size_t resumeOffset, bool sendAuthorization, const std::string& userAgent) {
+  esp_http_client_set_header(client, "User-Agent", userAgent.empty() ? AppVersion::userAgent() : userAgent.c_str());
   esp_http_client_set_header(client, "Connection", "close");
   if (resumeOffset > 0) {
     char rangeHeader[40];
@@ -381,6 +381,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
     // Replace SecureHttpClient's built-in User-Agent so strict servers receive
     // exactly one header while retaining CrossInk's device/version identity.
     http.setUserAgent(AppVersion::userAgent());
+    if (!sink.options->userAgent.empty()) http.setUserAgent(sink.options->userAgent);
     if (sink.headers && currentParsed &&
         HttpRedirectPolicy::shouldSendAuthorization(currentOrigin, credentialOrigin, true)) {
       for (const auto& h : *sink.headers) http.addHeader(h.first, h.second);
@@ -567,7 +568,7 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
       return HttpDownloader::HTTP_ERROR;
     }
 
-    setRequestHeaders(client, username, password, sink.resumeOffset, sendAuthorization);
+    setRequestHeaders(client, username, password, sink.resumeOffset, sendAuthorization, sink.options->userAgent);
     if (sink.headers && currentParsed &&
         HttpRedirectPolicy::shouldSendAuthorization(currentOrigin, credentialOrigin, true)) {
       for (const auto& h : *sink.headers) esp_http_client_set_header(client, h.first.c_str(), h.second.c_str());

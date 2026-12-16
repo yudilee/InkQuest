@@ -23,6 +23,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
+#include "util/HtmlArticleExtractor.h"
 #include "util/HtmlToPlainText.h"
 #include "util/QrUtils.h"
 
@@ -30,6 +31,8 @@ namespace {
 constexpr char kTempXmlPath[] = "/.crosspoint/rss/tmp_feed.xml";
 constexpr char kTempArtPath[] = "/.crosspoint/rss/tmp_art.html";
 constexpr size_t kMaxBodyBytes = 4096;
+constexpr size_t kMaxArticleHtmlBytes = 320 * 1024;
+constexpr size_t kMaxArticleResponseBytes = 4 * 1024 * 1024;
 
 struct StoredArticle {
   uint64_t idHash = 0;
@@ -130,10 +133,39 @@ std::string formatAgeAgo(uint64_t syncSec) {
   return buf;
 }
 
-std::string fetchShortArticleText(const std::string& url) {
+std::string fetchFullArticleText(const std::string& url) {
   if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return "";
   Storage.remove(kTempArtPath);
-  if (downloadRssUrl(url, kTempArtPath, 32 * 1024, 1) != HttpDownloader::OK) {
+  HalFile out;
+  if (!Storage.openFileForWrite("RSS", kTempArtPath, out)) return "";
+  size_t written = 0;
+  bool capped = false;
+  bool writeFailed = false;
+  HttpDownloader::DownloadOptions opts;
+  opts.transport = HttpDownloader::Transport::ESP_HTTP;
+  opts.userAgent = "CrossInkReader/2.0";
+  // The response total may be much larger than the span that carries the
+  // article, so accept the declared length and cap the bytes we copy.
+  opts.maxBytes = kMaxArticleResponseBytes;
+  opts.shouldCancel = [&]() { return written >= kMaxArticleHtmlBytes; };
+  const auto result = HttpDownloader::streamUrl(
+      url,
+      [&](const uint8_t* data, const size_t len) {
+        const size_t take = std::min(len, kMaxArticleHtmlBytes - written);
+        if (take > 0 && out.write(data, take) != take) {
+          writeFailed = true;
+          return false;
+        }
+        written += take;
+        if (written >= kMaxArticleHtmlBytes) capped = true;
+        return true;
+      },
+      nullptr, "", "", opts);
+  out.close();
+  const bool cappedOk = capped && !writeFailed;
+  const bool accepted = result == HttpDownloader::OK ||
+                        ((result == HttpDownloader::ABORTED || result == HttpDownloader::FILE_ERROR) && cappedOk);
+  if (!accepted || writeFailed || written == 0) {
     Storage.remove(kTempArtPath);
     return "";
   }
@@ -142,16 +174,18 @@ std::string fetchShortArticleText(const std::string& url) {
     Storage.remove(kTempArtPath);
     return "";
   }
-  std::string raw;
-  char buf[512];
+  HtmlArticleExtractor extractor(rss::kMaxFullArticleBytes);
+  char buf[1024];
   int n = 0;
-  while ((n = f.read(buf, sizeof(buf))) > 0 && raw.size() < 24576) {
-    raw.append(buf, static_cast<size_t>(n));
+  while (!extractor.done() && (n = f.read(buf, sizeof(buf))) > 0) {
+    extractor.feed(buf, static_cast<size_t>(n));
   }
   f.close();
   Storage.remove(kTempArtPath);
-  std::string txt = rss::trimCopy(htmlToPlainText(raw, '\0'));
-  if (txt.size() > kMaxBodyBytes) txt.resize(kMaxBodyBytes);
+  const bool usedRegion = extractor.usedRegion();
+  std::string txt = extractor.finish();
+  // A fallback that only found a caption/legal notice is not full text.
+  if (txt.size() < (usedRegion ? 400u : 700u)) return "";
   return txt;
 }
 
@@ -197,6 +231,75 @@ std::vector<StoredArticle> loadStoredArticles(int feedIdx) {
   }
   f.close();
   return out;
+}
+
+struct StoredArticleRef {
+  uint64_t idHash = 0;
+  uint16_t bodyLen = 0;
+  std::string link;
+};
+
+std::vector<StoredArticleRef> loadStoredArticleRefs(int feedIdx) {
+  std::vector<StoredArticleRef> out;
+  HalFile f;
+  if (!Storage.openFileForRead("RSS", rss::datPathForIndex(feedIdx).c_str(), f)) return out;
+  char magic[4];
+  uint16_t count = 0;
+  if (f.read(magic, 4) != 4 || std::memcmp(magic, rss::kDatMagic2, 4) != 0 || f.read(&count, 2) != 2) {
+    f.close();
+    return out;
+  }
+  for (uint16_t i = 0; i < count && i < rss::kMaxArticlesPerFeed; ++i) {
+    uint8_t flags = 0;
+    uint16_t tLen = 0, dLen = 0, lLen = 0, bLen = 0;
+    if (f.read(&flags, 1) != 1) break;
+    if (f.read(&tLen, 2) != 2) break;
+    std::string title(tLen, '\0');
+    if (tLen > 0 && f.read(&title[0], tLen) != tLen) break;
+    if (f.read(&dLen, 2) != 2) break;
+    if (dLen > 0) f.seek(f.position() + dLen);
+    if (f.read(&lLen, 2) != 2) break;
+    std::string link(lLen, '\0');
+    if (lLen > 0 && f.read(&link[0], lLen) != lLen) break;
+    if (f.read(&bLen, 2) != 2) break;
+    const uint32_t bOff = static_cast<uint32_t>(f.position());
+    f.seek(bOff + bLen);
+    StoredArticleRef r;
+    r.idHash = rss::fnv1a64(link.empty() ? title : link);
+    r.bodyLen = bLen;
+    r.link = std::move(link);
+    out.push_back(std::move(r));
+  }
+  f.close();
+  return out;
+}
+
+void pruneFullArticleSidecars(int feedIdx, const std::vector<StoredArticleRef>& refs) {
+  char prefix[32];
+  std::snprintf(prefix, sizeof(prefix), "full_%d_", feedIdx);
+  std::unordered_set<std::string> keep;
+  for (const auto& r : refs) {
+    char name[80];
+    std::snprintf(name, sizeof(name), "full_%d_%016llx.txt", feedIdx, static_cast<unsigned long long>(r.idHash));
+    keep.insert(name);
+  }
+  HalFile dir = Storage.open(rss::kRssDir);
+  if (!dir || !dir.isDirectory()) return;
+  dir.rewindDirectory();
+  std::vector<std::string> remove;
+  char name[128];
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    entry.getName(name, sizeof(name));
+    if (std::strncmp(name, prefix, std::strlen(prefix)) == 0 && keep.find(name) == keep.end()) {
+      remove.emplace_back(name);
+    }
+    entry.close();
+  }
+  dir.close();
+  for (const auto& stale : remove) {
+    const std::string path = std::string(rss::kRssDir) + "/" + stale;
+    Storage.remove(path.c_str());
+  }
 }
 }  // namespace
 
@@ -374,7 +477,12 @@ void RssReaderActivity::openArticle(int idx) {
 
   currentBody_.clear();
   const auto& art = articles_[idx];
-  if (art.bodyLen > 0) {
+  std::string fullText;
+  const bool usedFullText = art.feedIdx >= 0 && art.feedIdx < static_cast<int>(feeds_.size()) &&
+                            rss::loadFullArticleText(art.feedIdx, art.idHash, fullText);
+  if (usedFullText) {
+    currentBody_ = std::move(fullText);
+  } else if (art.bodyLen > 0) {
     HalFile f;
     if (Storage.openFileForRead("RSS", rss::datPathForIndex(art.feedIdx).c_str(), f)) {
       f.seek(art.bodyOffset);
@@ -385,6 +493,8 @@ void RssReaderActivity::openArticle(int idx) {
     }
   }
   if (currentBody_.empty()) currentBody_ = "(No article text in feed.)";
+  LOG_DBG("RSS", "Opened article %d: %u bytes%s", idx, static_cast<unsigned>(currentBody_.size()),
+          usedFullText ? " (full text)" : "");
   paginateCurrentArticle();
 
   auto it = savedPages_.find(art.idHash);
@@ -477,7 +587,12 @@ void RssReaderActivity::startSync() {
     return;
   }
 #endif
-  syncAllFeeds();
+  syncing_ = true;
+  syncPending_ = true;
+  syncDone_ = 0;
+  syncTotal_ = static_cast<int>(feeds_.size());
+  syncFeedName_ = "Starting sync...";
+  requestUpdate();
 }
 
 void RssReaderActivity::onWifiComplete(bool connected) {
@@ -492,7 +607,11 @@ void RssReaderActivity::onWifiComplete(bool connected) {
     requestUpdate();
     return;
   }
-  syncAllFeeds();
+  syncPending_ = true;
+  syncDone_ = 0;
+  syncTotal_ = static_cast<int>(feeds_.size());
+  syncFeedName_ = "Starting sync...";
+  requestUpdate();
 }
 
 void RssReaderActivity::syncAllFeeds() {
@@ -511,7 +630,7 @@ void RssReaderActivity::syncAllFeeds() {
   for (int i = 0; i < static_cast<int>(feeds_.size()); ++i) {
     syncDone_ = i;
     syncFeedName_ = feeds_[i].name;
-    requestUpdate();
+    requestUpdateAndWait();
 #ifndef SIMULATOR
     LOG_INF("RSS", "Sync feed %d/%d free=%u maxAlloc=%u", i + 1, static_cast<int>(feeds_.size()),
             ESP.getFreeHeap(), ESP.getMaxAllocHeap());
@@ -530,6 +649,7 @@ void RssReaderActivity::syncAllFeeds() {
         rss::saveFeedMeta(i, nowSec, "OK");
         totalNew += newItems;
         ++okFeeds;
+        prefetchFullArticles(i);
       } else {
         feeds_[i].lastError = mergeErr.empty() ? "Parse error" : mergeErr;
         rss::saveFeedMeta(i, feeds_[i].lastSyncSec, feeds_[i].lastError);
@@ -554,6 +674,42 @@ void RssReaderActivity::syncAllFeeds() {
   statusMsg_ = doneMsg;
   fullRefreshNext_ = true;
   requestUpdate();
+}
+
+void RssReaderActivity::prefetchFullArticles(int feedIdx) {
+  if (feedIdx < 0 || feedIdx >= static_cast<int>(feeds_.size())) return;
+  const auto& cfg = feeds_[feedIdx];
+  const auto refs = loadStoredArticleRefs(feedIdx);
+  const uint64_t readMask = rss::loadMask64(rss::readMaskPathForIndex(feedIdx));
+  if (cfg.fetchFull) {
+    int unreadSlots = 0;
+    int fetched = 0;
+    int saved = 0;
+    bool showedProgress = false;
+    for (size_t i = 0; i < refs.size() && unreadSlots < 5; ++i) {
+      if ((readMask & (1ULL << i)) != 0) continue;
+      ++unreadSlots;
+      const auto& ref = refs[i];
+      if (ref.link.empty() || rss::hasFullArticleText(feedIdx, ref.idHash)) continue;
+      if (!showedProgress) {
+        syncFeedName_ = cfg.name + " (full text)";
+        requestUpdateAndWait();
+        showedProgress = true;
+      }
+      ++fetched;
+      std::string full = fetchFullArticleText(ref.link);
+      // Older caches truncated fetched pages at kMaxBodyBytes. Prefer the
+      // cleaner extraction even when it is shorter than that legacy body.
+      if (!full.empty() && (full.size() > ref.bodyLen || ref.bodyLen >= kMaxBodyBytes) &&
+          rss::saveFullArticleText(feedIdx, ref.idHash, full)) {
+        ++saved;
+      }
+    }
+    if (fetched > 0) {
+      LOG_INF("RSS", "Full text feed %d: fetched=%d saved=%d", feedIdx, fetched, saved);
+    }
+  }
+  pruneFullArticleSidecars(feedIdx, refs);
 }
 
 bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPath, uint16_t& outTotal,
@@ -717,18 +873,6 @@ bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPat
     if (oldStarMask & (1ULL << i)) starSet.insert(existing[i].idHash);
   }
 
-  if (cfg.fetchFull) {
-    int fetched = 0;
-    for (auto& a : fresh) {
-      if (fetched >= 5) break;
-      if (a.body.size() < 240 && !a.link.empty() && readSet.find(a.idHash) == readSet.end()) {
-        std::string full = fetchShortArticleText(a.link);
-        if (full.size() > a.body.size()) a.body = std::move(full);
-        ++fetched;
-      }
-    }
-  }
-
   std::vector<StoredArticle> merged;
   merged.reserve(cfg.maxItems);
   for (auto& a : fresh) {
@@ -786,6 +930,11 @@ bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPat
 }
 
 void RssReaderActivity::loop() {
+  if (syncPending_) {
+    syncPending_ = false;
+    syncAllFeeds();
+    return;
+  }
   if (syncing_) return;
   using B = MappedInputManager::Button;
 

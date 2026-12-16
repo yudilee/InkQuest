@@ -40,6 +40,7 @@ class RssReaderActivity final : public Activity {
   View view_ = View::FEEDS;
   bool autoSync_ = false;
   bool syncing_ = false;
+  bool syncPending_ = false;
   bool showQr_ = false;
   bool allUnreadMode_ = false;
   bool confirmHoldHandled_ = false;
@@ -75,6 +76,7 @@ class RssReaderActivity final : public Activity {
   void startSync();
   void onWifiComplete(bool connected);
   void syncAllFeeds();
+  void prefetchFullArticles(int feedIdx);
   bool parseAndMergeFeed(int feedIdx, const std::string& xmlPath, uint16_t& outTotal, uint16_t& outUnread,
                          uint16_t& outNew, std::string* errOut = nullptr) const;
 };

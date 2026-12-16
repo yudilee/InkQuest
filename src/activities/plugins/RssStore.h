@@ -17,6 +17,7 @@ constexpr char kFeedsUserPath[] = "/rss/feeds.txt";
 constexpr char kFeedsDefaultPath[] = "/.crosspoint/rss/feeds.txt";
 constexpr char kDatMagic2[4] = {'R', 'S', 'S', '2'};
 constexpr uint16_t kMaxArticlesPerFeed = 40;
+constexpr size_t kMaxFullArticleBytes = 8192;
 
 struct FeedConfig {
   std::string name;
@@ -51,6 +52,43 @@ inline std::string datPathForIndex(int idx) {
   char buf[48];
   std::snprintf(buf, sizeof(buf), "%s/feed_%d.dat", kRssDir, idx);
   return buf;
+}
+
+inline std::string fullTextPathForIndex(int idx, uint64_t idHash) {
+  char buf[80];
+  std::snprintf(buf, sizeof(buf), "%s/full_%d_%016llx.txt", kRssDir, idx,
+                static_cast<unsigned long long>(idHash));
+  return buf;
+}
+
+inline bool hasFullArticleText(int idx, uint64_t idHash) {
+  return Storage.exists(fullTextPathForIndex(idx, idHash).c_str());
+}
+
+inline bool loadFullArticleText(int idx, uint64_t idHash, std::string& out) {
+  out.clear();
+  HalFile f;
+  if (!Storage.openFileForRead("RSS", fullTextPathForIndex(idx, idHash).c_str(), f)) return false;
+  char buf[512];
+  while (out.size() < kMaxFullArticleBytes) {
+    const size_t want = std::min(sizeof(buf), kMaxFullArticleBytes - out.size());
+    const int n = f.read(buf, want);
+    if (n <= 0) break;
+    out.append(buf, static_cast<size_t>(n));
+  }
+  f.close();
+  return !out.empty();
+}
+
+inline bool saveFullArticleText(int idx, uint64_t idHash, const std::string& text) {
+  if (text.empty()) return false;
+  HalFile f;
+  if (!Storage.openFileForWrite("RSS", fullTextPathForIndex(idx, idHash).c_str(), f)) return false;
+  const size_t len = std::min(text.size(), kMaxFullArticleBytes);
+  const bool ok = f.write(text.data(), len) == len;
+  f.close();
+  if (!ok) Storage.remove(fullTextPathForIndex(idx, idHash).c_str());
+  return ok;
 }
 
 inline std::string readMaskPathForIndex(int idx) {

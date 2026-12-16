@@ -19,6 +19,9 @@
 
 ## Fixed
 
+- **RSS sync progress now renders while syncing.** Wi-Fi completion no longer runs the whole sync inside the result callback before the RSS activity repaints. Sync is scheduled on the next loop, progress is rendered before each feed, and the full-text phase is named explicitly, replacing the apparent "Connecting Wi-Fi..." hang.
+- **RSS full articles are actually cached in full.** Article pages are fetched with a bounded 320 KiB streaming write, parsed by a new `HtmlArticleExtractor` that skips scripts/styles/navigation/footer chrome, and saved as up to 8 KiB per-article sidecars. The newest five unread items per feed are enriched, header-only article requests use a reader User-Agent, and legacy 4 KiB truncated bodies are replaced when re-extracted.
+
 - **RSS no longer triggers the TLS out-of-memory abort.** RSS/HTTPS downloads now use the ESP-IDF TLS transport (which reports allocation failure as an error) instead of the wolfSSL client whose response-header vectors could abort the C3 after Wi-Fi allocation. Device logs now include free-heap and largest-block values at sync start and before every feed.
 
 - **RSS sync no longer treats an empty 200 response as a successful feed.** If a response contains no RSS/Atom items (for example an HTML page or a wrong URL), the reader reports `No RSS/Atom items`, keeps the previous article cache, and shows the error in the web feed manager instead of silently replacing the cache.

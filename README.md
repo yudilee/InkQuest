@@ -47,8 +47,9 @@
 - **Battery Optimization & Live Sleep Screen:** `FAST_REFRESH` animation, adaptive Eco refresh (`750ms` active → `3s` idle → `5s` sleep), `45s` auto-pause, and `OFF / Static / 15m / 30m / 1h` Live Sleep Screen timer wakeups.
 
 ### Offline-First RSS Reader & Web Feed Manager
-- **Zero-Idle-Wi-Fi Sync:** Connects to Wi-Fi via `NetworkBootTarget::RSS`, downloads RSS 2.0 / Atom feeds (with `<![CDATA[...]]>` support and automatic full-text fetch for short-summary feeds), and **immediately turns Wi-Fi off**.
+- **Zero-Idle-Wi-Fi Sync:** Connects to Wi-Fi via `NetworkBootTarget::RSS`, downloads RSS 2.0 / Atom feeds (with `<![CDATA[...]]>` support and automatic full-text extraction for the newest unread items), and **immediately turns Wi-Fi off**.
 - **Smart Persistence:** Hash-based Read/Unread and Starred preservation across syncs, item merging, age-based auto-cleanup (`keep` days), and per-feed error status (`!`).
+- **Readable Full Articles:** Fetches the newest unread article pages with a bounded 320 KiB response window, strips scripts/navigation/footer chrome, and caches up to 8 KiB of clean text per article as a sidecar; the feed cache keeps the short RSS summary as fallback.
 - **Comfortable Reading:** `[ All Unread ]` virtual feed, 2-line wrapped titles, real reader fonts (`S / Reader / L / XL`), progress bar, per-article page memory, and Hold Select for an article-link **QR Code**.
 - **Web Feed Manager (`http://<device-ip>/rss`):** Built into CrossInk's File Transfer web portal with add/edit/delete/reorder, starter catalog, and browser-side **OPML import/export**.
 
@@ -85,7 +86,7 @@ g++ -std=c++17 -O1 -Isrc/vn/v2 \
 # Simulator VN smoke: v1 grayscale, v2 choices/gosub_scene, save + resume
 python3 scripts/run_simulator_smoke_test.py --vn --no-build
 
-# Simulator RSS sync against a local fixture (valid feed + a 200 HTML page)
+# Simulator RSS sync: valid/HTML/full-text feeds, extracted sidecar, full article open
 python3 scripts/test_rss_sync.py
 ```
 
