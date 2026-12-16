@@ -130,16 +130,15 @@ turning `stage` into a sequence of different animals:
 | Care XP | Growth of the same species | Tank rank | Tank unlock |
 |---:|---|---:|---|
 | 0–4 | Egg | 1 | — |
-| 5–24 | Fry (generic fry sprite) | 1 | — |
+| 5–24 | Fry (species-specific tiny) | 1 | — |
 | 25–64 | Juvenile (species sprite, small) | 2 | Guppy tankmate |
 | 65–119 | Adult (species sprite) | 3 | Molly tankmate |
 | 120–199 | Elder | 4 | Pufferfish tankmate |
 | 200+ | Elder (max) | 5 | Catfish tankmate |
 
-- Visuals use the existing sprite set: generic egg/fry art, then the chosen
-  species' own sprite at a smaller scale for Juvenile and the normal/larger
-  scale for Adult/Elder. No cross-species sprite swap. An Elder can be marked
-  with a tiny existing icon/shape, so no new art asset is required.
+- Use a **dedicated species-and-stage sprite set** so the fish is recognizable
+  as the same species from egg to elder. No cross-species sprite swap; species
+  identity is visible from the first egg/fry frame (see 3.1.1).
 - **No Guppy/Betta branch and no Goldfish → Guppy/Betta → Molly path.** A
   Guppy is always a Guppy; a Betta is always a Betta. The only new fish are
   separately unlocked tankmates (Guppy, Molly, Pufferfish, Catfish) that join
@@ -158,6 +157,65 @@ turning `stage` into a sequence of different animals:
   (decision below).
 - The UI/docs should say **Grow / Matured / Rank** rather than "Evolve" so the
   fixed-species rule is clear.
+
+### 3.1.1 Growth-stage art direction (pretty + immediately distinguishable)
+
+The goal is for a player to identify **both species and growth stage** at a
+glance, using 1-bit e-ink art in the same monochrome scene.
+
+**Silhouette scale ladder (display pixels, 2× pixel scale):**
+
+| Stage | Sprite grid | Display size | Signature |
+|---|---:|---:|---|
+| Egg | 12×16 | 24×32 | Species-patterned egg: plain/rust-dot (Goldfish), spot clusters (Guppy), striped band (Betta), bar marks (Molly); glint and one wobble frame |
+| Fry | 12×8 | 24×16 | Oversized head/eye, tiny body and tail; a species-specific tail/pattern cue; two-frame wiggle |
+| Juvenile | 16×12 | 32×24 | Rounder, shorter fins, less ornament; species body shape already clear |
+| Adult | 24×18 | 48×36 | Full species silhouette and characteristic fins; two-frame idle tail/fin motion |
+| Elder | 28×20 | 56×40 | Larger, more elaborate fins/veils and denser species pattern; calmer movement, optional trailing bubbles |
+
+**Species motifs (monochrome-safe):**
+- **Goldfish:** round body, large fan tail, scale dithering; fins grow each stage.
+- **Guppy:** slim body, large fan tail with dot/ray markings; the tail fan becomes
+  the main adult/elder signature.
+- **Betta:** flowing veil dorsal/anal/tail fins; Adult is elegant, Elder has the
+  most elaborate veil and a slow flare pose.
+- **Molly:** plump body with three bold vertical bars; Elder adds dither scales
+  and heavier bar accents.
+
+**Art rules for this device profile:**
+- Stay 1-bit; use `2×` grid cells (every sprite pixel is a 2×2 display block), so
+  linework/fin details survive FAST refresh and ghosting better than 1px detail.
+- Use black outline + white body + black internal markings (the existing
+  fill/outline pattern); use ordered dither only inside larger fins/scales.
+- Keep the silhouette recognizable even if all interior detail ghosted: stage
+  changes must be obvious from size and outline alone.
+- Two frames per stage/species for idle motion; stage-up gets a short 4-frame
+  sparkle/bubble celebration (one-time, then normal cadence).
+- Store the art in flash (`uint32_t` row masks), not RAM. A full
+  species/stage/frame set (outline + fill masks) is expected to be only a few
+  KB (roughly 4–8 KB including code); still verify with
+  `check_firmware_size.py`. Flash is much less constrained than RAM here, so
+  prioritize clear silhouettes before cutting frames.
+
+**Motion by stage:**
+- Fry: quick, slightly erratic darts in short bursts.
+- Juvenile: playful, frequent direction changes.
+- Adult: steady, graceful tank patrol.
+- Elder: slow, deliberate gliding; may rest near the castle/plants and release a
+  small bubble trail.
+- Species can vary the tail-beat rhythm and preferred depth (Goldfish mid-water,
+  Guppy upper-mid, Betta mid-water with flare, Molly lower-mid).
+- Movement bounce limits, food/toy target points, and plant/decor avoidance use
+  the **current stage's sprite footprint** (for example, Elder is 56×40) rather
+  than the old fixed 48px fish bounds.
+
+**In-scene stage communication:**
+- Header becomes `Species · Stage` (e.g. `Goldfish · Juvenile`), with Tank Rank
+  shown separately.
+- Add a small 5-pip growth indicator (filled pips = current stage) near the
+  header/footer, plus `Next: Adult at 65 XP`.
+- On stage-up, play the sparkle/bubble frames, show `Grew into Juvenile!`, then
+  schedule one HALF refresh to leave a clean base.
 
 ### 3.2 XP sources and anti-farming
 
@@ -334,6 +392,10 @@ Create a host-testable aquarium model (no renderer dependency) and test:
   animation frame changed.
 - **Visual:** render both screen profiles and inspect output (and/or image
   snapshots in CI) for clipped decor, fish bounds, and bottom-row overlap.
+- **Stage art matrix:** render a contact sheet of all 4 species × 5 growth
+  stages × both animation frames at X3 and X4 scale; verify silhouette
+  separation, no clipped fins, and that each stage reads clearly at 1-bit.
+  Include a flash-size check for the sprite tables.
 
 ### Device verification
 
@@ -353,7 +415,7 @@ Create a host-testable aquarium model (no renderer dependency) and test:
 |---|---|---|
 | 0 | Baseline instrumentation + host/simulator test stubs | Numbers for render time, updates/min, SD writes; current failures captured |
 | 1 | State/model extraction, save migration FSH2→FSH3, fixed species + separate growth/rank tables, X3/X4 layout | Species never morph; growth/rank and X3 geometry correct; model tests |
-| 2 | Tool cooldowns/XP cap, health rules, decor milestones, XP/next-growth UI, age formatting | Farm-resistant, understandable gameplay |
+| 2 | Tool cooldowns/XP cap, health rules, decor milestones, stage sprite set + motion profiles, growth celebration, XP/next-growth UI, age formatting | Farm-resistant, clear, visually distinct growth gameplay |
 | 3 | Adaptive cadence/poll/pause, debounced saves, sleep-screen no-write animation and shared renderer | Battery/SD/e-ink profile improvements |
 | 4 | Bitwise sprite blitter, ghosting counter, optional static-layer cache; optional window-update spike | Lower CPU/draw calls; controlled ghosting |
 | 5 | Full simulator/device verification, docs/changelog update | Release-ready behavior and evidence |
@@ -379,7 +441,9 @@ introduced.
    decorate action?
 6. **Sleep intervals:** keep 15 min as legacy or restrict live sleep to 30 min
    / 1 h with Static as the default?
-7. **Scope:** X3 + X4 only, or must this remain layout-safe for every runtime
+7. **Stage art scope:** full species × stage sprite set with an oversized Elder
+   (recommended; likely only a few KB of flash) or a smaller scale-only variant set?
+8. **Scope:** X3 + X4 only, or must this remain layout-safe for every runtime
    display profile?
 
 Once those are settled, phase 0 should be implemented first so the performance
