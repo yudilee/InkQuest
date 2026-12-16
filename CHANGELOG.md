@@ -3,8 +3,8 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,951,344` bytes / `602,256` bytes free in OTA partition)  
-**SHA-256:** `7e8202f26266c7bab04bcd18d6d6fd9ae0fd3ac2e9f6a71a7eabd0a1893acaac`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,960,480` bytes / `593,120` bytes free in OTA partition)  
+**SHA-256:** `395e1a841ab9f5f1a56d4ba23d51cff64c84f8682179bd9b49b29efd43a2a067`
 
 ---
 
