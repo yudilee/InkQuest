@@ -2,6 +2,10 @@
 
 **Status:** proposal only — no gameplay or firmware behavior changed yet.
 
+**Product rule:** a fish keeps its species for life. Care/reading advances
+growth stages within that species and raises the tank rank for unlocking
+tankmates and decor; it never turns one species into another.
+
 **Scope:** `FishPetActivity`, `FishPetReward.h`, `FishPetSprites.h`, the sleep-screen
 integration in `main.cpp` / `SleepActivity`, and save compatibility for
 `/.crosspoint/fishpet.dat`.
@@ -39,9 +43,9 @@ runtime screen geometry rather than hardcoded to one board.
   [line 619](../src/activities/plugins/FishPetActivity.cpp#L619-L629)).
 - **Health feedback is thin.** Waste only speeds algae growth; happiness does
   not contribute to sickness; hunger/algae alerting is split between the live
-  loop and the offline calculation. There is no visible next-evolution goal.
+  loop and the offline calculation. There is no visible next-growth/rank goal.
 - **The sleep screen shows stale state.** `renderSleepScreen()` reads the saved
-  file directly and does not apply elapsed decay/evolution for display; the live
+  file directly and does not apply elapsed decay/growth for display; the live
   timer wake also writes the 28-byte save just to advance an animation frame
   ([FishPetReward.h:104](../src/activities/plugins/FishPetReward.h#L104-L164)).
 - **No automated tests cover the aquarium.** There is no model test or
@@ -101,35 +105,59 @@ runtime screen geometry rather than hardcoded to one board.
    changed.
 6. **Layout from runtime geometry:** derive all rectangles from screen width,
    height, and safe insets; X3 and X4 are the test matrix.
+7. **Species never morph:** growth is a life-stage/size change of the same
+   species. Other species appear only as newly added tankmates.
 
 ---
 
 ## 3. Proposed gameplay model
 
-### 3.1 Unified progression (recommended)
+### 3.1 Fixed species, growth, and tank rank (recommended)
 
-Replace the separate stage/level thresholds with a single care-XP tier table.
-Proposed thresholds:
+Treat **species**, **growth**, and **tank rank** as separate concepts instead of
+turning `stage` into a sequence of different animals:
 
-| Care XP | Main form | Care level | Companion unlocked |
+- **Species is fixed for life:** Goldfish, Guppy, Betta, or Molly. It is chosen
+  once when the tank is created (recommended one-time chooser before the egg
+  hatches). The fish never changes species afterward.
+- **Growth is within that species:** `Egg → Fry → Juvenile → Adult → Elder`.
+  Only the size/visual maturity and behavior change; the species stays the
+  same.
+- **Tank rank** is the progression level used for unlocking independent,
+  fixed-species tankmates and decor. It is derived from the same care-XP value,
+  so there is no second disagreeing ladder.
+
+| Care XP | Growth of the same species | Tank rank | Tank unlock |
 |---:|---|---:|---|
 | 0–4 | Egg | 1 | — |
-| 5–24 | Baby Fry | 1 | — |
-| 25–64 | Goldfish | 2 | Guppy |
-| 65–119 | Guppy **or** Betta | 3 | Molly |
-| 120–199 | Molly | 4 | Pufferfish |
-| 200+ | Molly (max) | 5 | Catfish |
+| 5–24 | Fry (generic fry sprite) | 1 | — |
+| 25–64 | Juvenile (species sprite, small) | 2 | Guppy tankmate |
+| 65–119 | Adult (species sprite) | 3 | Molly tankmate |
+| 120–199 | Elder | 4 | Pufferfish tankmate |
+| 200+ | Elder (max) | 5 | Catfish tankmate |
 
-- At the 65-XP boundary, choose **Betta** if the tank is healthy at that moment
-  (`algae <= 20`, `sick == 0`, `happy >= 60`); otherwise choose **Guppy**.
-  Both branches continue to Molly at 120 XP.
-- Age remains a safety net for the first two stages (hatch at ~5 min, Goldfish
-  by ~2 h) so an untouched tank does not stay an egg forever. Adult stages
-  require care XP, preserving the Read-to-Earn incentive.
-- Existing saves should be caught up to the highest tier they qualify for on
-  load; no reset.
-- Remove the duplicated `levelForCare()` threshold definitions and derive
-  companions from the same tier function.
+- Visuals use the existing sprite set: generic egg/fry art, then the chosen
+  species' own sprite at a smaller scale for Juvenile and the normal/larger
+  scale for Adult/Elder. No cross-species sprite swap. An Elder can be marked
+  with a tiny existing icon/shape, so no new art asset is required.
+- **No Guppy/Betta branch and no Goldfish → Guppy/Betta → Molly path.** A
+  Guppy is always a Guppy; a Betta is always a Betta. The only new fish are
+  separately unlocked tankmates (Guppy, Molly, Pufferfish, Catfish) that join
+  the tank as their own fixed-species individuals. If the chosen main species
+  matches an unlock, that tankmate is simply a second individual of the same
+  species.
+- Age remains a small safety net through Juvenile (hatch at ~5 min, Juvenile by
+  ~2 h) so an untouched tank does not remain an egg forever. Adult and Elder
+  require care XP, keeping reading as the progression driver.
+- Under this model, Molly no longer needs a stage-5 morph: Molly is a fixed
+  species available from the starter chooser or as the rank-3 tankmate.
+- Existing FSH2 saves migrate by preserving their current animal: stage 2 →
+  Goldfish, stage 3 → Guppy, stage 4 → Betta, stage 5 → Molly. Carry over the
+  care total and derive growth/rank without regressing an already-adult fish.
+  Old Egg/Fry saves have no encoded species; prompt once or default to Goldfish
+  (decision below).
+- The UI/docs should say **Grow / Matured / Rank** rather than "Evolve" so the
+  fixed-species rule is clear.
 
 ### 3.2 XP sources and anti-farming
 
@@ -142,8 +170,9 @@ Proposed thresholds:
 - Tools still change stats instantly when off cooldown; they simply show
   `+XP in 12m` instead of awarding more XP. This keeps the toy responsive
   without letting a handful of button presses outperform reading.
-- Show a compact XP/next-form indicator in the footer (e.g.
-  `LVL 3 · 42/65 XP` or `Next: Molly at 120 XP`) so the player can see progress.
+- Show a compact XP/next-goal indicator in the footer (e.g.
+  `LVL 3 · 42/65 XP` or `Next: Adult at 65 XP`) so the player can see growth
+  and rank progress.
 
 ### 3.3 Tool semantics
 
@@ -178,6 +207,10 @@ Proposed thresholds:
 3. Clean waste; filter algae when it builds.
 4. Read a book to earn the main care XP.
 5. Leave it asleep in the static aquarium sleep screen.
+
+Reading raises the fish through its own growth stages and raises tank rank;
+other species arrive as independent tankmates, never as a transformation of the
+main fish.
 
 This gives the player a reason to return without making the tank a chore or
 turning tool buttons into an XP slot machine.
@@ -243,7 +276,7 @@ Create an `AquariumLayout` computed once from the runtime dimensions:
 - Derive the sleep animation frame from the wall clock/wake index instead of
   incrementing and writing `buf[11]` on every timer wake. A live sleep wake
   should render only; it should not write the SD state file just for animation.
-- Apply elapsed decay/evolution **for display only** while rendering the sleep
+- Apply elapsed decay/growth **for display only** while rendering the sleep
   screen, using `lastSavedSec` and the current clock. Do not persist on a timer
   wake; the next normal open/exit saves the decayed state.
 - Use the shared scene renderer with `showToolbar=false`, `showStats=false`, and
@@ -256,15 +289,16 @@ Create an `AquariumLayout` computed once from the runtime dimensions:
 
 - Introduce **FSH3** save format, while **reading FSH2** and migrating it on
   first load. Keep existing stage/care/algae values.
-- Store new fields needed by the model: per-tool last-award timestamps, daily
-  tool-XP count/date, and any version/metadata needed for deterministic offline
-  decay.
+- Store new fields needed by the model: fixed `species`, separate `growth`
+  stage, per-tool last-award timestamps, daily tool-XP count/date, and any
+  version/metadata needed for deterministic offline decay. Tank rank is derived
+  from care XP and does not need its own persisted copy.
 - Centralize the format in one shared aquarium state module used by:
   `FishPetActivity`, `fishpet::awardCare()`, and `fishpet::renderSleepScreen()`.
 - Add a dirty flag plus debounced save:
   - schedule a save ~30–60 s after state changes;
   - force save on Back/exit, sleep/power transition, and important milestones
-    (evolution, reading session award);
+    (growth/rank milestone, reading session award);
   - never write on paused idle frames or sleep-screen timer animation.
 - Keep the award path safe if state is read between activities; `awardCare`
   still performs a read-modify-write but at most once per reading session.
@@ -277,8 +311,9 @@ Create an `AquariumLayout` computed once from the runtime dimensions:
 
 Create a host-testable aquarium model (no renderer dependency) and test:
 
-- evolution boundaries: 0/4/5/24/25/64/65/119/120/199/200 XP;
-- guppy/betta branch conditions and both branches reaching Molly;
+- growth/rank boundaries: 0/4/5/24/25/64/65/119/120/199/200 XP;
+- species invariance: no care/age/tool/neglect path changes the species;
+- tankmate unlocks at ranks 2–5 are independent fixed-species additions;
 - offline decay over 1 h, 1 day, 7 days, clock rollback/invalid clock;
 - tool XP cooldowns, daily cap, no award when action is a no-op;
 - sickness thresholds and medical cure;
@@ -290,7 +325,7 @@ Create a host-testable aquarium model (no renderer dependency) and test:
 - **Layout:** assert the computed tank/toolbar/stats/hints rectangles fit inside
   both 480×800 and 528×792 with no overlap or off-screen coordinates.
 - **Input:** scripted tool sequence verifies effects, cooldowns, XP cap,
-  evolution status, and persistence after exit/re-entry.
+  growth/rank status, fixed species, and persistence after exit/re-entry.
 - **Profile cadence:** with a fake clock, verify no redraw requests during
   paused state, correct active/idle/pause transitions, and correct
   HALF/FAST update schedule.
@@ -317,8 +352,8 @@ Create a host-testable aquarium model (no renderer dependency) and test:
 | Phase | Work | Outcome |
 |---|---|---|
 | 0 | Baseline instrumentation + host/simulator test stubs | Numbers for render time, updates/min, SD writes; current failures captured |
-| 1 | State/model extraction, save migration FSH2→FSH3, unified evolution/XP table, X3/X4 layout | Molly reachable; correct X3 geometry; model tests |
-| 2 | Tool cooldowns/XP cap, health rules, decor milestones, XP/next-form UI, age formatting | Farm-resistant, understandable gameplay |
+| 1 | State/model extraction, save migration FSH2→FSH3, fixed species + separate growth/rank tables, X3/X4 layout | Species never morph; growth/rank and X3 geometry correct; model tests |
+| 2 | Tool cooldowns/XP cap, health rules, decor milestones, XP/next-growth UI, age formatting | Farm-resistant, understandable gameplay |
 | 3 | Adaptive cadence/poll/pause, debounced saves, sleep-screen no-write animation and shared renderer | Battery/SD/e-ink profile improvements |
 | 4 | Bitwise sprite blitter, ghosting counter, optional static-layer cache; optional window-update spike | Lower CPU/draw calls; controlled ghosting |
 | 5 | Full simulator/device verification, docs/changelog update | Release-ready behavior and evidence |
@@ -331,15 +366,20 @@ introduced.
 
 ## 7. Decisions to confirm before implementation
 
-1. **Progression table:** accept the 5/25/65/120/200 XP tiers and
-   Guppy/Betta → Molly path?
-2. **Tool XP:** accept per-tool 30-minute cooldowns plus a daily 8-XP tool cap,
-   or remove tool XP entirely so only reading evolves the fish?
-3. **Decor:** make decor a level milestone (recommended) or add a dedicated
+1. **Fixed-species growth table:** accept the growth thresholds (0/5/25/65/120
+   XP) and tank unlocks at ranks 2–5?
+2. **Starter species:** choose once from Goldfish/Guppy/Betta/Molly when a new
+   tank is created (recommended), or make Goldfish the permanent starter and
+   keep the other species as tankmates only?
+3. **Old saves without a species:** old Egg/Fry saves have no species to map —
+   prompt once after upgrade (recommended) or default to Goldfish?
+4. **Tool XP:** accept per-tool 30-minute cooldowns plus a daily 8-XP tool cap,
+   or remove tool XP entirely so only reading grows the fish?
+5. **Decor:** make decor a level milestone (recommended) or add a dedicated
    decorate action?
-4. **Sleep intervals:** keep 15 min as legacy or restrict live sleep to 30 min
+6. **Sleep intervals:** keep 15 min as legacy or restrict live sleep to 30 min
    / 1 h with Static as the default?
-5. **Scope:** X3 + X4 only, or must this remain layout-safe for every runtime
+7. **Scope:** X3 + X4 only, or must this remain layout-safe for every runtime
    display profile?
 
 Once those are settled, phase 0 should be implemented first so the performance
