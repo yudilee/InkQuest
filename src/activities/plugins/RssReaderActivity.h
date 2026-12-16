@@ -76,5 +76,5 @@ class RssReaderActivity final : public Activity {
   void onWifiComplete(bool connected);
   void syncAllFeeds();
   bool parseAndMergeFeed(int feedIdx, const std::string& xmlPath, uint16_t& outTotal, uint16_t& outUnread,
-                         uint16_t& outNew) const;
+                         uint16_t& outNew, std::string* errOut = nullptr) const;
 };

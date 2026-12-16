@@ -91,6 +91,19 @@ void wrapTwoLines(GfxRenderer& r, int fontId, const std::string& text, int maxW,
   }
 }
 
+const char* transportErrorLabel(HttpDownloader::DownloadError error) {
+  switch (error) {
+    case HttpDownloader::OK: return "OK";
+    case HttpDownloader::HTTP_ERROR: return "HTTP/TLS error";
+    case HttpDownloader::FILE_ERROR: return "SD write error";
+    case HttpDownloader::ABORTED: return "Cancelled";
+    case HttpDownloader::INSUFFICIENT_SPACE: return "No free space";
+    case HttpDownloader::UNAUTHORIZED: return "HTTP 401/403";
+    case HttpDownloader::FILE_EXISTS: return "File exists";
+  }
+  return "Download error";
+}
+
 std::string formatAgeAgo(uint64_t syncSec) {
   if (syncSec == 0) return "";
   const time_t now = std::time(nullptr);
@@ -492,12 +505,13 @@ void RssReaderActivity::syncAllFeeds() {
     HttpDownloader::DownloadOptions opts;
     opts.transport = (feeds_[i].url.rfind("https://", 0) == 0) ? HttpDownloader::Transport::WOLFSSL
                                                                : HttpDownloader::Transport::ESP_HTTP;
-    opts.maxBytes = 256 * 1024;
+    opts.maxBytes = 2 * 1024 * 1024;
     opts.maxAttempts = 2;
     const auto err = HttpDownloader::downloadToFile(feeds_[i].url, kTempXmlPath, nullptr, nullptr, "", "", opts);
     if (err == HttpDownloader::OK) {
       uint16_t cnt = 0, unread = 0, newItems = 0;
-      if (parseAndMergeFeed(i, kTempXmlPath, cnt, unread, newItems)) {
+      std::string mergeErr;
+      if (parseAndMergeFeed(i, kTempXmlPath, cnt, unread, newItems, &mergeErr)) {
         feeds_[i].cachedCount = cnt;
         feeds_[i].unreadCount = unread;
         feeds_[i].lastSyncSec = nowSec;
@@ -506,15 +520,14 @@ void RssReaderActivity::syncAllFeeds() {
         totalNew += newItems;
         ++okFeeds;
       } else {
-        feeds_[i].lastError = "Parse error";
-        rss::saveFeedMeta(i, feeds_[i].lastSyncSec, "Parse error");
+        feeds_[i].lastError = mergeErr.empty() ? "Parse error" : mergeErr;
+        rss::saveFeedMeta(i, feeds_[i].lastSyncSec, feeds_[i].lastError);
       }
     } else {
-      char ebuf[24];
-      std::snprintf(ebuf, sizeof(ebuf), "Err %d", static_cast<int>(err));
-      feeds_[i].lastError = ebuf;
-      rss::saveFeedMeta(i, feeds_[i].lastSyncSec, ebuf);
-      LOG_ERR("RSS", "Download failed (%d) for %s", static_cast<int>(err), feeds_[i].url.c_str());
+      feeds_[i].lastError = transportErrorLabel(err);
+      rss::saveFeedMeta(i, feeds_[i].lastSyncSec, feeds_[i].lastError);
+      LOG_ERR("RSS", "Download failed (%d: %s) for %s", static_cast<int>(err), feeds_[i].lastError.c_str(),
+              feeds_[i].url.c_str());
     }
     Storage.remove(kTempXmlPath);
   }
@@ -533,15 +546,21 @@ void RssReaderActivity::syncAllFeeds() {
 }
 
 bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPath, uint16_t& outTotal,
-                                          uint16_t& outUnread, uint16_t& outNew) const {
+                                          uint16_t& outUnread, uint16_t& outNew, std::string* errOut) const {
   outTotal = 0;
   outUnread = 0;
   outNew = 0;
-  if (feedIdx < 0 || feedIdx >= static_cast<int>(feeds_.size())) return false;
+  if (feedIdx < 0 || feedIdx >= static_cast<int>(feeds_.size())) {
+    if (errOut) *errOut = "Bad feed index";
+    return false;
+  }
   const auto& cfg = feeds_[feedIdx];
 
   HalFile rf;
-  if (!Storage.openFileForRead("RSS", xmlPath.c_str(), rf)) return false;
+  if (!Storage.openFileForRead("RSS", xmlPath.c_str(), rf)) {
+    if (errOut) *errOut = "Cannot read downloaded XML";
+    return false;
+  }
 
   std::vector<StoredArticle> fresh;
   fresh.reserve(cfg.maxItems);
@@ -670,6 +689,12 @@ bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPat
     }
   }
   rf.close();
+  if (fresh.empty()) {
+    // A 200 response that contains no RSS/Atom items is a failed sync. Keep the
+    // previous cache instead of overwriting it with an empty one.
+    if (errOut) *errOut = "No RSS/Atom items";
+    return false;
+  }
 
   // Preserve read & starred hashes from existing cache
   const auto existing = loadStoredArticles(feedIdx);
@@ -711,7 +736,10 @@ bool RssReaderActivity::parseAndMergeFeed(int feedIdx, const std::string& xmlPat
   }
 
   HalFile wf;
-  if (!Storage.openFileForWrite("RSS", rss::datPathForIndex(feedIdx).c_str(), wf)) return false;
+  if (!Storage.openFileForWrite("RSS", rss::datPathForIndex(feedIdx).c_str(), wf)) {
+    if (errOut) *errOut = "Cannot write article cache";
+    return false;
+  }
   wf.write(rss::kDatMagic2, 4);
   const uint16_t count = static_cast<uint16_t>(merged.size());
   wf.write(&count, 2);

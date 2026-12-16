@@ -17,6 +17,13 @@
 - **Simulator fixtures:** small deterministic `.vnpack` v1/v2 packs live in `test/vn/fixtures/`.
 - **Test portability:** `test_question.py` now skips with a clear message when the external Ren'Py corpus is absent.
 
+## Fixed
+
+- **RSS sync no longer treats an empty 200 response as a successful feed.** If a response contains no RSS/Atom items (for example an HTML page or a wrong URL), the reader reports `No RSS/Atom items`, keeps the previous article cache, and shows the error in the web feed manager instead of silently replacing the cache.
+- **RSS feed downloads accept larger documents:** the XML cap is now 2 MiB (was 256 KiB), which many full-content feeds exceed. Transport failures are labelled (`HTTP/TLS error`, `HTTP 401/403`, `SD write error`, and so on) instead of only an `Err N` code.
+- **Broken Starter Catalog entries replaced:** Kompas (403) and Detik (DNS failure) were removed; Antara News and Republika were added.
+- **New simulator regression:** `scripts/test_rss_sync.py` serves a valid local feed and a 200 HTML page, then verifies the valid items are cached and the HTML response is rejected without an empty cache.
+
 ## Added Features
 
 ### 1. Visual Novel & Interactive Fiction Engine (`.vnpack` v1 & v2)

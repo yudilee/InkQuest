@@ -4,8 +4,8 @@ const STARTERS = [
   { name: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
   { name: 'Ars Technica', url: 'https://feeds.arstechnica.com/arstechnica/index' },
   { name: 'The Verge', url: 'https://www.theverge.com/rss/index.xml' },
-  { name: 'Kompas', url: 'https://rss.kompas.com/api/feed/social' },
-  { name: 'Detik', url: 'https://rss.detik.com/index.php/detikcom' },
+  { name: 'Antara News', url: 'https://www.antaranews.com/rss/terkini.xml' },
+  { name: 'Republika', url: 'https://www.republika.co.id/rss' },
   { name: 'Tempo', url: 'https://rss.tempo.co/nasional' },
 ];
 
