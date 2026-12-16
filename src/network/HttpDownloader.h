@@ -38,6 +38,7 @@ class HttpDownloader {
     INSUFFICIENT_SPACE,
     UNAUTHORIZED,
     FILE_EXISTS,  // Resolved destination needs explicit replacement approval.
+    OUT_OF_MEMORY,
   };
 
   enum class Transport {

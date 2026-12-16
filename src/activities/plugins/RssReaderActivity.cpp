@@ -100,8 +100,28 @@ const char* transportErrorLabel(HttpDownloader::DownloadError error) {
     case HttpDownloader::INSUFFICIENT_SPACE: return "No free space";
     case HttpDownloader::UNAUTHORIZED: return "HTTP 401/403";
     case HttpDownloader::FILE_EXISTS: return "File exists";
+    case HttpDownloader::OUT_OF_MEMORY: return "Out of memory";
   }
   return "Download error";
+}
+
+HttpDownloader::DownloadError downloadRssUrl(const std::string& url, const std::string& destPath,
+                                             const size_t maxBytes, const uint8_t maxAttempts) {
+  const bool https = url.rfind("https://", 0) == 0;
+  HttpDownloader::DownloadOptions opts;
+  opts.transport = https ? HttpDownloader::Transport::WOLFSSL : HttpDownloader::Transport::ESP_HTTP;
+  opts.maxBytes = maxBytes;
+  opts.maxAttempts = maxAttempts;
+  auto result = HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", opts);
+  if (https && result == HttpDownloader::OUT_OF_MEMORY) {
+    // wolfSSL's working set can be too large for the C3 after Wi-Fi has
+    // allocated its buffers. Retry once with the lighter mbedTLS transport.
+    LOG_ERR("RSS", "Retrying HTTPS download over ESP_HTTP after out-of-memory");
+    Storage.remove(destPath.c_str());
+    opts.transport = HttpDownloader::Transport::ESP_HTTP;
+    result = HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", opts);
+  }
+  return result;
 }
 
 std::string formatAgeAgo(uint64_t syncSec) {
@@ -120,12 +140,7 @@ std::string formatAgeAgo(uint64_t syncSec) {
 std::string fetchShortArticleText(const std::string& url) {
   if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return "";
   Storage.remove(kTempArtPath);
-  HttpDownloader::DownloadOptions opts;
-  opts.transport =
-      (url.rfind("https://", 0) == 0) ? HttpDownloader::Transport::WOLFSSL : HttpDownloader::Transport::ESP_HTTP;
-  opts.maxBytes = 32 * 1024;
-  opts.maxAttempts = 1;
-  if (HttpDownloader::downloadToFile(url, kTempArtPath, nullptr, nullptr, "", "", opts) != HttpDownloader::OK) {
+  if (downloadRssUrl(url, kTempArtPath, 32 * 1024, 1) != HttpDownloader::OK) {
     Storage.remove(kTempArtPath);
     return "";
   }
@@ -495,19 +510,22 @@ void RssReaderActivity::syncAllFeeds() {
   uint16_t totalNew = 0;
   const time_t nowT = std::time(nullptr);
   const uint64_t nowSec = (nowT > 1700000000) ? static_cast<uint64_t>(nowT) : 0;
+#ifndef SIMULATOR
+  LOG_INF("RSS", "Sync start: feeds=%d free=%u maxAlloc=%u", static_cast<int>(feeds_.size()), ESP.getFreeHeap(),
+          ESP.getMaxAllocHeap());
+#endif
 
   for (int i = 0; i < static_cast<int>(feeds_.size()); ++i) {
     syncDone_ = i;
     syncFeedName_ = feeds_[i].name;
     requestUpdate();
+#ifndef SIMULATOR
+    LOG_INF("RSS", "Sync feed %d/%d free=%u maxAlloc=%u", i + 1, static_cast<int>(feeds_.size()),
+            ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+#endif
 
     Storage.remove(kTempXmlPath);
-    HttpDownloader::DownloadOptions opts;
-    opts.transport = (feeds_[i].url.rfind("https://", 0) == 0) ? HttpDownloader::Transport::WOLFSSL
-                                                               : HttpDownloader::Transport::ESP_HTTP;
-    opts.maxBytes = 2 * 1024 * 1024;
-    opts.maxAttempts = 2;
-    const auto err = HttpDownloader::downloadToFile(feeds_[i].url, kTempXmlPath, nullptr, nullptr, "", "", opts);
+    const auto err = downloadRssUrl(feeds_[i].url, kTempXmlPath, 2 * 1024 * 1024, 2);
     if (err == HttpDownloader::OK) {
       uint16_t cnt = 0, unread = 0, newItems = 0;
       std::string mergeErr;
