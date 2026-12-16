@@ -30,6 +30,9 @@ class VnReader2Activity final : public Activity {
   bool isReaderActivity() const override { return true; }
   bool isBookReaderActivity() const override { return true; }
   bool canSnapshotForSleepOverlay() const override { return true; }
+#ifdef SIMULATOR
+  friend class VnReaderSmokeTest;
+#endif
   std::string getCurrentBookPath() const override { return path_; }
 
  private:

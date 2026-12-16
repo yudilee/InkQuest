@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BOOK = ROOT / "test" / "epubs" / "test_reader_rendering_matrix.epub"
+VN_FIXTURES = ROOT / "test" / "vn" / "fixtures"
 CRASH_PATTERNS = (
     "std::bad_alloc",
     "terminating due to uncaught exception",
@@ -77,6 +78,16 @@ def prepare_fs(temp_root: Path, book: Path) -> str:
     target = books_dir / book.name
     shutil.copy2(book, target)
     return f"/books/{book.name}"
+
+
+def prepare_vn_fixtures(temp_root: Path) -> None:
+    books_dir = temp_root / "fs_" / "books"
+    books_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("vn1_smoke.vnpack", "vn2_smoke.vnpack"):
+        source = VN_FIXTURES / name
+        if not source.exists():
+            raise SystemExit(f"Missing VN fixture {source}; run tests/vn_fixtures.py from the toolchain repo")
+        shutil.copy2(source, books_dir / name)
 
 
 def prepare_asset_mock(temp_root: Path, snapshot: str | None, hyphenation_only: bool = False) -> Path:
@@ -240,6 +251,8 @@ def run_smoke(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="crossink-sim-smoke-") as temp_dir_name:
         temp_root = Path(temp_dir_name)
         simulator_book_path = prepare_fs(temp_root, book)
+        if args.vn:
+            prepare_vn_fixtures(temp_root)
 
         if args.custom_sleep_images:
             # Small square with black/white halves: Fit needs centered margins,
@@ -459,6 +472,8 @@ def run_smoke(args: argparse.Namespace) -> int:
         if args.font_recovery:
             env["CROSSINK_SIMULATOR_SMOKE_FONT_RECOVERY"] = "1"
         env["CROSSINK_SIMULATOR_SMOKE_TEST"] = "1"
+        if args.vn:
+            env["CROSSINK_SIMULATOR_SMOKE_VN"] = "1"
         if args.wifi_transmit_power:
             env["CROSSINK_SIMULATOR_SMOKE_WIFI_POWER"] = "1"
         if args.image_display:
@@ -549,6 +564,10 @@ def run_smoke(args: argparse.Namespace) -> int:
 
     if "Simulator smoke test passed" not in proc.stdout:
         print("Simulator smoke test did not print its success marker", file=sys.stderr)
+        return 2
+
+    if args.vn and "Simulator smoke test passed: VN readers" not in proc.stdout:
+        print("Simulator did not complete VN reader checks", file=sys.stderr)
         return 2
 
     if args.text_darkness and "Simulator smoke test passed: text darkness" not in proc.stdout:
@@ -643,6 +662,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--factory-flash", action="store_true",
                         help="Use the reported 80 KiB factory partition; verify it remains unchanged (S3 profiles)")
     parser.add_argument("--book", default=str(DEFAULT_BOOK), help="EPUB fixture to copy into the isolated simulator fs_")
+    parser.add_argument("--vn", action="store_true", help="Run only the v1/v2 .vnpack reader smoke test")
     parser.add_argument("--env", choices=("simulator", "simulator-X3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
                         help="PlatformIO simulator environment to build and run")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")

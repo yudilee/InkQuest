@@ -114,6 +114,44 @@ jobs:
             grep -E "RAM:\s|Flash:\s" pio-${{ matrix.environment }}.log | while read -r line; do echo "- ${line}"; done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  vn-host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Run ChoiceScript v2 host VM tests
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O1 -Isrc/vn/v2 test/vn2/test_csvm.cpp src/vn/v2/CsVm.cpp src/vn/v2/VnPack2.cpp -o /tmp/test_csvm
+          /tmp/test_csvm
+          g++ -std=c++17 -O1 -Isrc/vn/v2 test/vn2/trace_main.cpp src/vn/v2/CsVm.cpp src/vn/v2/VnPack2.cpp -o /tmp/vn2trace
+          /tmp/vn2trace test/vn/fixtures/vn2_smoke.vnpack --scene startup --picks 0 --max-steps 100 | tee /tmp/vn2trace.txt
+          grep -q "Helper scene reached." /tmp/vn2trace.txt
+
+  vn-simulator-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install simulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libssl-dev libwolfssl-dev pkg-config
+
+      - uses: $/.github/actions/setup-platformio
+        with:
+          cache-scope: simulator
+
+      - name: Build simulator
+        run: pio run -j1 -e simulator
+
+      - name: Run VN reader smoke test
+        run: python3 scripts/run_simulator_smoke_test.py --vn --no-build
+
   # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
   # PR requirements.
   test-status:
@@ -122,6 +160,8 @@ jobs:
       - build
       - clang-format
       - cppcheck
+      - vn-host-tests
+      - vn-simulator-smoke
     if: always()
     runs-on: ubuntu-latest
     steps:

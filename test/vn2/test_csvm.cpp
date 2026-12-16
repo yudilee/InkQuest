@@ -284,6 +284,47 @@ void testGosubAndReturn() {
   std::printf("PASS: testGosubAndReturn\n");
 }
 
+void testGosubSceneAndReturn() {
+  PackBuilder b;
+  const uint32_t sBefore = b.addStr("before-scene");
+  const uint32_t sSub = b.addStr("in-other-scene");
+  const uint32_t sAfter = b.addStr("after-scene");
+
+  // pc 0: SAY "before-scene"
+  // pc 1: GOSUB_SCENE -> scene 1 (entry pc 4)
+  // pc 2: SAY "after-scene"
+  // pc 3: ABORT
+  // pc 4: SAY "in-other-scene"
+  // pc 5: RETURN (back to startup pc 2)
+  b.addInsn(vnp2::kSay, sBefore);
+  b.addInsn(vnp2::kGosubScene, 1, vnp2::kNoStr);
+  b.addInsn(vnp2::kSay, sAfter);
+  b.addInsn(vnp2::kAbort);
+  b.addInsn(vnp2::kSay, sSub);
+  b.addInsn(vnp2::kReturn);
+  b.addScene("startup", 0);
+  b.addScene("other", 4, false);
+
+  MemSource src(b.build());
+  vnp2::Pack2 pack;
+  std::string err;
+  assert(pack.open(src, &err));
+
+  std::vector<std::string> said;
+  vnp2::Callbacks cb;
+  cb.onSay = [&](const std::string& t) {
+    said.push_back(t);
+    return true;
+  };
+  vnp2::Vm vm(pack, cb);
+  bool finished = false;
+  assert(vm.run("startup", 100, &finished, &err));
+  assert(finished);
+  assert((said == std::vector<std::string>{"before-scene", "in-other-scene", "after-scene"}));
+  assert(vm.currentSceneName() == "startup");
+  std::printf("PASS: testGosubSceneAndReturn\n");
+}
+
 void testSilentStartupPriming() {
   PackBuilder b;
   const uint32_t vGold = b.addVar("gold");
@@ -701,6 +742,7 @@ void testV2InlineImageAndSnapshot() {
 
 int main() {
   testGosubAndReturn();
+  testGosubSceneAndReturn();
   testSilentStartupPriming();
   testChoiceSaveResume();
   testStatChartEntries();

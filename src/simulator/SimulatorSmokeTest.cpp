@@ -32,6 +32,7 @@
 #include "SilentRestart.h"
 #include "StatsUploadSmokeTest.h"
 #include "UpstreamFeatureSmokeTest.h"
+#include "VnReaderSmokeTest.h"
 #include "util/DictionaryRegistry.h"
 #include "util/ImageDisplayMode.h"
 #include "util/WordSelectNavigator.h"
@@ -9424,6 +9425,11 @@ class SimulatorSmokeTest {
     }
     if (std::getenv("CROSSINK_SIMULATOR_SMOKE_PLUGINS")) {
       runPluginSmokeTestTick();
+      return;
+    }
+
+    if (std::getenv("CROSSINK_SIMULATOR_SMOKE_VN")) {
+      runVnReaderSmokeTestTick();
       return;
     }
 

@@ -1,12 +1,21 @@
 # Changelog — CrossInk VN Fork (`vn-v2.0.0`)
 
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
-**Current Head:** `vn-v2.0.0` (commit `d3016043`)  
+**Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
 **Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,951,328` bytes / `602,272` bytes free in OTA partition)  
 **SHA-256:** `c411b73a279650ebfad64dcfec72f2353d0d6b3d159644965c6c8a9093bec43a`
 
 ---
+
+## Changed (verification and release maintenance)
+
+- **Release checksum corrected:** `releases/firmware-x3-x4-vn-v2.0.0.bin.sha256` now matches the released binary (`c411b73a…`).
+- **Pack formats documented:** `VNPACK.md` now covers v1, v2, the v1 4-level grayscale plane layout, metadata extensions, and current save sidecars. The v2 writer docstring now matches its 72-byte header and 16/12-byte records.
+- **Strict v2 compilation:** `cs2/cscc2.py --strict` exits nonzero if any source directive would be emitted as unsupported.
+- **CI coverage:** the firmware workflow now runs the v2 host VM tests and a simulator VN smoke test (v1 grayscale, v2 choice, `*gosub_scene`, save and resume). The toolchain repository runs its own Python and fixture tests.
+- **Simulator fixtures:** small deterministic `.vnpack` v1/v2 packs live in `test/vn/fixtures/`.
+- **Test portability:** `test_question.py` now skips with a clear message when the external Ren'Py corpus is absent.
 
 ## Added Features
 
