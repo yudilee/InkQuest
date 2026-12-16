@@ -1,6 +1,8 @@
 # Fish Tank / Virtual Aquarium — Gameplay & Device-Profile Plan
 
-**Status:** proposal only — no gameplay or firmware behavior changed yet.
+**Status:** implemented in this checkout. Save format is now `FSH3` (with
+`FSH2` migration); host model tests live in `test/fishpet/` and the simulator
+regression is `scripts/test_fishpet.py`.
 
 **Product rule:** a fish keeps its species for life. Care/reading advances
 growth stages within that species and raises the tank rank for unlocking
@@ -426,25 +428,32 @@ introduced.
 
 ---
 
-## 7. Decisions to confirm before implementation
+## 7. Implemented decisions
 
-1. **Fixed-species growth table:** accept the growth thresholds (0/5/25/65/120
-   XP) and tank unlocks at ranks 2–5?
-2. **Starter species:** choose once from Goldfish/Guppy/Betta/Molly when a new
-   tank is created (recommended), or make Goldfish the permanent starter and
-   keep the other species as tankmates only?
-3. **Old saves without a species:** old Egg/Fry saves have no species to map —
-   prompt once after upgrade (recommended) or default to Goldfish?
-4. **Tool XP:** accept per-tool 30-minute cooldowns plus a daily 8-XP tool cap,
-   or remove tool XP entirely so only reading grows the fish?
-5. **Decor:** make decor a level milestone (recommended) or add a dedicated
-   decorate action?
-6. **Sleep intervals:** keep 15 min as legacy or restrict live sleep to 30 min
-   / 1 h with Static as the default?
-7. **Stage art scope:** full species × stage sprite set with an oversized Elder
-   (recommended; likely only a few KB of flash) or a smaller scale-only variant set?
-8. **Scope:** X3 + X4 only, or must this remain layout-safe for every runtime
-   display profile?
-
-Once those are settled, phase 0 should be implemented first so the performance
-changes are driven by measurements rather than guesses.
+1. **Fixed-species growth:** growth thresholds remain care 5/25/65/120
+   (Egg→Fry→Juvenile→Adult→Elder); age fallback only reaches Juvenile. Tank
+   ranks stay 2–5 at care 25/65/120/200.
+2. **Starter species:** a new tank chooses once from Goldfish/Guppy/Betta/Molly;
+   the chosen species is fixed for the fish's life. Tankmates are independent
+   fixed species.
+3. **Old saves without a species:** `FSH2` stage 2–5 maps to
+   Goldfish/Guppy/Betta/Molly; old Egg/Fry saves prompt once for a species. Old
+   `FSH2` timing modes map 15m/30m→30m and 1h→1h; old free-running frame is
+   ignored.
+4. **Tool XP:** each effective care tool awards +1 XP, once per 30 minutes per
+   tool, with an 8-XP daily cap. Reading remains +2 care per session. The
+   5-minute idle clean streak is removed. Growth/rank earned while reading is
+   announced on the next tank open via persisted seen-growth/seen-rank state.
+5. **Decor:** Filter no longer cycles decor. Rank 2 unlocks the Castle, rank 3
+   the Chest, rank 4 both, and rank 5 extra plants; rank 2–5 tankmates are
+   Guppy, Molly, Pufferfish, and Catfish.
+6. **Sleep intervals:** live sleep choices are 30 min and 1 h; 15 minutes is
+   retired. New tanks default Sleep Screen OFF, with Static as the first enabled
+   mode (OFF→Static→30m→1h). Timer wakes never write state.
+7. **Stage art scope:** 6 species (four starters plus Pufferfish/Catfish
+   tankmates) × 5 growth stages × 2 frames of 1-bit masks with outline and fill
+   layers, stored in flash and drawn with run blits. The generated sheet is
+   `docs/screenshots/fishpet_growth_stages.png` and
+   `scripts/gen_fish_sprites.py` regenerates the header.
+8. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
+   screens use the same environment renderer and stage sprites.

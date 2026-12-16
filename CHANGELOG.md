@@ -3,10 +3,21 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,960,480` bytes / `593,120` bytes free in OTA partition)  
-**SHA-256:** `395e1a841ab9f5f1a56d4ba23d51cff64c84f8682179bd9b49b29efd43a2a067`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,968,944` bytes / `584,656` bytes free in OTA partition)  
+**SHA-256:** `6137cf808cd213c49d06fc3a9874c5d9a85fdd7388d54990073faadd8c297a32`
 
 ---
+
+## Virtual Aquarium — Fixed-Species Growth Revamp
+
+- **No cross-species evolution.** A chosen starter species (Goldfish, Guppy, Betta, or Molly) stays that species for life and grows through **Egg → Fry → Juvenile → Adult → Elder**. Old `FSH2` saves map their old stage to a fixed species (stage 2→Goldfish, 3→Guppy, 4→Betta, 5→Molly); old Egg/Fry saves show a one-time species chooser.
+- **Dedicated stage art set.** Every species has five-stage (Egg, Fry, Juvenile, Adult, Elder) 1-bit sprites as outline+fill masks, with two animation frames, species-specific egg patterns, fins, markings, and elder ornamentation. Tankmates (Guppy, Molly, Pufferfish, Catfish) share the tank's growth tier; all sprites are drawn with horizontal run blits instead of per-pixel fills.
+- **Tank rank milestones replace the hidden Filter decor cycle.** Rank 2 unlocks the castle, rank 3 the chest, rank 4 both decor pieces, and rank 5 the extra plant arrangement; tankmates unlock with the same ranks (Guppy 2, Molly 3, Pufferfish 4, Catfish 5).
+- **Unified care model.** Reading awards +2 care. Tools grant +1 XP only when effective, once per 30 minutes per tool, with a daily cap of 8 XP; the 5-minute idle clean streak is removed. Live and offline time now use the same hunger/happy/algae/waste/sickness rules, with age fallback through Juvenile only. A 7-day offline cap is preserved.
+- **Clear growth/rank feedback.** The tank header shows `Species | Stage` and a five-pip growth indicator; the info rows show `Rank · XP / next threshold · Next stage` and `Tool XP · Age · Sleep`. Growth and rank changes trigger a four-frame sparkle celebration and a final `HALF_REFRESH` cleanup, including growth earned while reading outside the tank (tracked by persisted seen-growth/seen-rank fields).
+- **Sleep-screen and UI changes.** Sleep-screen modes are `OFF → Static → 30m → 1h`; old 15m saves migrate to 30m, and 30m/1h remain. The sleep screen and interactive tank now share one responsive layout (`X3` and `X4`) and environment renderer, draw the same fixed-species stage sprites, and never write state on timer wakes. Runs of six live wakes use a `HALF_REFRESH` ghost cleanup.
+- **Battery/refresh profile.** Active `900ms` steps for 8s after input, `4s` idle steps, `10s` sleeping steps, `20s` auto-pause with a cleanup half-refresh, and adaptive input polling (`80ms` active, `250ms` paused/sleeping). First frame, manual Clean, pause transition, every 20 fast updates, and post-celebration schedule `HALF_REFRESH`; the rest use `FAST_REFRESH`.
+- **Testing.** New host model tests cover growth/rank thresholds, fixed-species invariance, decay/sickness, elapsed-time caps and clock rollback, tool actions, cooldowns/daily cap, and FSH2→FSH3 migration. A new simulator script covers the chooser, feed/cooldown, legacy migration, and rendering every starter species and growth stage including rank 2–5 tankmates. The generated sprite sheet is documented at `docs/screenshots/fishpet_growth_stages.png`.
 
 ## Changed (verification and release maintenance)
 
@@ -44,14 +55,15 @@
 
 ### 2. E-Ink Virtual Aquarium (`FishPetActivity`)
 - **Tamagotchi-style E-Ink Aquarium** accessible directly from the Home menu (`Fish Tank` with custom `UIIcon::Fish` icon) and dynamically sized for both **X3** and **X4** screens.
-- **7-Tool Toolbar:** Feed, Clean, Filter/Decor (Castle, Treasure Chest, Both), Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
-- **Species, Growth & Scenery:**
-  - Progression stages (Egg → Baby Fry → Goldfish / Guppy / Betta / Molly) with distinct markings and level scaling, plus community fish (LVL 2–5: Guppy, Molly, Pufferfish, Catfish) and algae crew (Shrimp & Snail).
-  - Detailed tank scenery: aquarium hood, water shimmer, stippled sand, air stone bubbles, and aquatic plants (Vallisneria, Rotala, Java Moss).
-- **Read-to-Earn Care Points:** Reading EPUB, XTC, or VN books awards `+2 Care` points toward aquarium progression, with anti-spam tool cooldowns and 5-minute clean-tank streak bonuses.
-- **Battery Optimization & Live Sleep Screen:**
-  - `FAST_REFRESH` partial updates for smooth animation (`HALF_REFRESH` only when cleaning), adaptive Eco refresh (`750 ms` active → `3s` idle → `5s` sleeping), `45s` auto-pause, and `80 ms` polling.
-  - **Sleep Screen Modes:** `OFF` → `ON` (static) → `15m` → `30m` → `1h` **Live Sleep Screen** using ESP32-C3 `esp_sleep_enable_timer_wakeup` for ultra-fast headless refreshes during deep sleep.
+- **7-Tool Toolbar:** Feed, Clean, Filter, Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
+- **Fixed-Species Growth & Scenery:**
+  - Choose one starter species (Goldfish, Guppy, Betta, Molly); it stays that species through Egg → Fry → Juvenile → Adult → Elder, with dedicated 1-bit stage sprites, species-specific eggs/fins/markings, and two-frame animation.
+  - Community species (fixed) unlock at tank ranks 2–5 (Guppy, Molly, Pufferfish, Catfish) and share the tank's growth tier. Rank milestones also unlock the Castle, Chest, both, and extra plants; shrimp/snail crew and Vallisneria, Rotala and Java Moss remain.
+  - Detailed tank scenery: aquarium hood, water shimmer, stippled sand, bubbles, and rank-driven decor.
+- **Read-to-Earn & Unified Care:** Reading EPUB, XTC, or VN books awards `+2 Care`; tools award `+1 XP` only when effective, once per 30 min per tool, capped at 8 XP/day. Live and offline decay use one shared model with hunger/happy/algae/waste/sickness thresholds, age fallback through Juvenile, and a 7-day offline cap.
+- **Battery Optimization & Sleep Screen:**
+  - Run-length-blitted stage sprites; `FAST_REFRESH` partial updates with `HALF_REFRESH` on first frame, manual Clean, pause, growth/rank celebration end, and every 20 fast updates; adaptive Eco cadence (`900 ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, and adaptive polling (`80 ms` active, `250 ms` paused/sleeping).
+  - **Sleep Screen Modes:** `OFF` → `Static` → `30m` → `1h` **Live Sleep Screen** using ESP32-C3 `esp_sleep_enable_timer_wakeup` for ultra-fast headless refreshes during deep sleep. Sleep-screen timer wakes do not write state; the interactive and sleep views share the responsive layout/environment renderer.
 
 ### 3. Offline-First RSS Reader (`RssReaderActivity`) & Web Feed Manager
 - **Offline Reading + Wi-Fi Sync & Auto-Disconnect:**

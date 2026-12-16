@@ -41,10 +41,12 @@
 - **Game Converter:** Use [**vnpack-studio**](https://github.com/yudilee/vnpack-studio) (Linux / Windows / macOS GUI + CLI converters) to pack your Ren'Py or ChoiceScript games into `.vnpack` files.
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
-- **7-Tool Toolbar:** Feed, Clean, Filter/Decor (Castle, Treasure Chest, Both), Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
-- **Species & Growth:** Egg → Baby Fry → Goldfish / Guppy / Betta / Molly + community fish (LVL 2–5: Guppy, Molly, Pufferfish, Catfish) + Shrimp & Snail algae crew + Vallisneria, Rotala & Java Moss.
-- **Read-to-Earn:** Reading EPUB, XTC, or VN books awards `+2 Care` points toward aquarium progression, with anti-spam tool rules and 5-minute clean-tank streaks.
-- **Battery Optimization & Live Sleep Screen:** `FAST_REFRESH` animation, adaptive Eco refresh (`750ms` active → `3s` idle → `5s` sleep), `45s` auto-pause, and `OFF / Static / 15m / 30m / 1h` Live Sleep Screen timer wakeups.
+- **7-Tool Toolbar:** Feed, Clean, Filter, Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
+- **Fixed-Species Growth:** Choose one of four starter species once; it never morphs into another species. Care grows it through **Egg → Fry → Juvenile → Adult → Elder** with dedicated 1-bit stage art (detail, fins, markings, 2-frame motion), size-aware movement, and growth/rank celebration sparkles.
+- **Tank Ranks & Decor:** Rank 1–5 unlocks fixed-species tankmates (Guppy, Molly, Pufferfish, Catfish) and decor milestones (Castle at rank 2, Chest at rank 3, both at rank 4, extra plants at rank 5), plus the shrimp/snail algae crew and Vallisneria, Rotala & Java Moss.
+- **Read-to-Earn:** Reading EPUB, XTC, or VN books awards `+2 Care`; effective tools award `+1 XP` per tool with a 30-minute cooldown and an 8-XP daily cap. Live and offline decay/sickness use one shared time model, with next-growth and tool-XP progress shown in the tank.
+- **Device-Profile Polish:** Run-length-blitted 2× sprite art (no per-pixel fish drawing), `FAST_REFRESH` animation with a `HALF_REFRESH` pass on first frame/clean/pause/every 20 fast updates, adaptive cadence (`900ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, adaptive input polling (`80ms` active, `250ms` paused/sleeping), and sleep-screen modes `OFF → Static → 30m → 1h` (the old 15m choice is retired).
+- **Save Safety:** New `FSH3` save format with in-place `FSH2` migration (`FSH2` stage maps to a fixed species; old Egg/Fry saves ask once for a species), 60s debounced writes plus milestone/exit/pause saves, and no state writes on sleep-screen timer wake.
 
 ### Offline-First RSS Reader & Web Feed Manager
 - **Zero-Idle-Wi-Fi Sync:** Connects to Wi-Fi via `NetworkBootTarget::RSS`, downloads RSS 2.0 / Atom feeds (with `<![CDATA[...]]>` support and automatic full-text extraction for the newest unread items), and **immediately turns Wi-Fi off**.

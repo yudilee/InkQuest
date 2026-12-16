@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Simulator regression checks for the Virtual Aquarium.
+
+Covers the fresh-tank species chooser, tool XP/cooldown, FSH2 -> FSH3 legacy
+migration (including the old Egg/Fry chooser), and rendering at every growth
+stage with the rank-based tankmates. Unlike the old 28-byte save the new format
+is self-describing (FSH3) and never transforms one species into another.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PROGRAM = ROOT / ".pio" / "build" / "simulator" / "program"
+
+MAGIC2 = b"FSH2"
+MAGIC3 = b"FSH3"
+STATE_SIZE3 = 64
+STATE_SIZE2 = 28
+SPECIES = ["Goldfish", "Guppy", "Betta", "Molly", "Pufferfish", "Catfish"]
+GROWTH = ["Egg", "Fry", "Juvenile", "Adult", "Elder"]
+
+ENTER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2600:ENTER;3400:ENTER;3900:ENTER;5000:BACK;6000:QUIT"
+NO_SAVE_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2400:BACK;3400:QUIT"
+MIGRATE_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;3000:BACK;4000:QUIT"
+CHOOSER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2500:DOWN;2700:DOWN;2900:ENTER;4000:BACK;5000:QUIT"
+RENDER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;3000:BACK;4000:QUIT"
+
+
+def build_fsh2(stage, hunger, algae, happy, sick, waste, sleep_mode, age, care, last_saved):
+    buf = bytearray(STATE_SIZE2)
+    buf[0:4] = MAGIC2
+    buf[4] = stage
+    buf[5] = hunger
+    buf[6] = algae
+    buf[7] = happy
+    buf[8] = sick
+    buf[9] = waste
+    buf[10] = sleep_mode
+    buf[11] = 0  # old animation frame; ignored by FSH3
+    struct.pack_into("<I", buf, 12, age)
+    struct.pack_into("<I", buf, 16, care)
+    struct.pack_into("<Q", buf, 20, last_saved)
+    return bytes(buf)
+
+
+def build_fsh3(species, growth, seen_growth, seen_rank, hunger, algae, happy, sick, waste, sleep_mode,
+               feed_tally, tool_xp_today, age, care, last_saved, tool_xp_day=0, tool_last_xp=None):
+    if tool_last_xp is None:
+        tool_last_xp = [0, 0, 0, 0, 0]
+    buf = bytearray(STATE_SIZE3)
+    buf[0:4] = MAGIC3
+    buf[4] = species
+    buf[5] = growth
+    buf[6] = hunger
+    buf[7] = algae
+    buf[8] = happy
+    buf[9] = sick
+    buf[10] = waste
+    buf[11] = sleep_mode
+    buf[12] = feed_tally
+    buf[13] = tool_xp_today
+    buf[14] = seen_growth
+    buf[15] = seen_rank
+    struct.pack_into("<I", buf, 16, age)
+    struct.pack_into("<I", buf, 20, care)
+    struct.pack_into("<Q", buf, 24, last_saved)
+    struct.pack_into("<I", buf, 32, tool_xp_day)
+    for i, value in enumerate(tool_last_xp):
+        struct.pack_into("<I", buf, 36 + i * 4, value)
+    return bytes(buf)
+
+
+def parse_fsh3(data: bytes) -> dict:
+    if len(data) != STATE_SIZE3:
+        raise AssertionError(f"expected {STATE_SIZE3}-byte FSH3, got {len(data)} bytes")
+    if data[:4] != MAGIC3:
+        raise AssertionError(f"bad save magic {data[:4]!r}")
+    return {
+        "species": data[4],
+        "growth": data[5],
+        "hunger": data[6],
+        "algae": data[7],
+        "happy": data[8],
+        "sick": data[9],
+        "waste": data[10],
+        "sleep_mode": data[11],
+        "feed_tally": data[12],
+        "tool_xp_today": data[13],
+        "seen_growth": data[14],
+        "seen_rank": data[15],
+        "age": struct.unpack_from("<I", data, 16)[0],
+        "care": struct.unpack_from("<I", data, 20)[0],
+        "last_saved": struct.unpack_from("<Q", data, 24)[0],
+        "tool_xp_day": struct.unpack_from("<I", data, 32)[0],
+        "tool_last_xp": [struct.unpack_from("<I", data, 36 + i * 4)[0] for i in range(5)],
+    }
+
+
+def runtime_env(program: Path) -> dict:
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith(("CROSSINK_SIMULATOR_SMOKE", "CROSSPOINT_SIM_INPUT_SCRIPT",
+                           "CROSSPOINT_SIM_SCREENSHOTS")):
+            env.pop(key)
+    env["SDL_VIDEODRIVER"] = "dummy"
+    env["SDL_AUDIODRIVER"] = "dummy"
+    wolfssl = Path.home() / ".local" / "wolfssl" / "usr" / "lib" / "x86_64-linux-gnu"
+    if wolfssl.is_dir():
+        existing = env.get("LD_LIBRARY_PATH")
+        env["LD_LIBRARY_PATH"] = str(wolfssl) + (":" + existing if existing else "")
+    return env
+
+
+def run_case(program: Path, script: str, seeded_save: bytes | None = None, timeout: float = 25.0,
+             after_wake: str | None = None):
+    with tempfile.TemporaryDirectory(prefix="fishpet-sim-") as tmp:
+        root = Path(tmp)
+        fs = root / "fs_"
+        crosspoint = fs / ".crosspoint"
+        crosspoint.mkdir(parents=True)
+        if seeded_save is not None:
+            (crosspoint / "fishpet.dat").write_bytes(seeded_save)
+        env = runtime_env(program)
+        env["CROSSPOINT_SIM_INPUT_SCRIPT"] = script
+        if after_wake is not None:
+            env["CROSSPOINT_SIM_INPUT_SCRIPT_AFTER_WAKE"] = after_wake
+        proc = subprocess.run(
+            [str(program)],
+            cwd=root,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+        save_path = crosspoint / "fishpet.dat"
+        save = save_path.read_bytes() if save_path.exists() else None
+        return proc, save
+
+
+def require_success(proc, label: str):
+    if proc.returncode != 0:
+        raise AssertionError(f"{label}: simulator exit {proc.returncode}\n{proc.stdout[-3000:]}")
+    if re.search(r"Segmentation fault|Assertion failed|std::bad_alloc|uncaught exception", proc.stdout):
+        raise AssertionError(f"{label}: simulator crashed\n{proc.stdout[-3000:]}")
+
+
+def case_fresh_tank(program: Path):
+    proc, save = run_case(program, ENTER_SCRIPT)
+    require_success(proc, "fresh tank")
+    if save is None:
+        raise AssertionError("fresh tank did not write a save")
+    st = parse_fsh3(save)
+    assert st["species"] == 0, st
+    assert st["growth"] == 0, st
+    assert st["seen_growth"] == 0 and st["seen_rank"] == 1, st
+    assert st["sleep_mode"] == 0, st
+    assert st["hunger"] == 100, st  # Feed once; second Feed should be rejected as full.
+    assert st["happy"] == 90, st
+    assert st["care"] == 1, st
+    assert st["feed_tally"] == 1, st
+    assert st["tool_xp_today"] == 1, st
+    assert st["tool_last_xp"][0] > 0, st
+    assert st["last_saved"] > 0, st
+    print("  fresh tank: species chooser, feed, full-feed rejection, cooldown and save OK")
+
+
+def case_no_species_no_save(program: Path):
+    proc, save = run_case(program, NO_SAVE_SCRIPT)
+    require_success(proc, "exit chooser without choosing")
+    if save is not None:
+        raise AssertionError("exiting a fresh chooser without choosing wrote fishpet.dat")
+    print("  fresh chooser: exit without choosing creates no save OK")
+
+
+def case_legacy_migration(program: Path):
+    now = int(time.time())
+    save = build_fsh2(stage=3, hunger=50, algae=20, happy=60, sick=0, waste=1, sleep_mode=3,
+                      age=100, care=70, last_saved=now)
+    proc, out = run_case(program, MIGRATE_SCRIPT, seeded_save=save)
+    require_success(proc, "legacy migration")
+    if out is None:
+        raise AssertionError("legacy FSH2 save was not migrated")
+    st = parse_fsh3(out)
+    assert st["species"] == 1, st  # old stage 3 = Guppy
+    assert st["growth"] == 3, st   # care 70 = Adult
+    assert st["seen_growth"] == 3 and st["seen_rank"] == 3, st
+    assert st["sleep_mode"] == 2, st  # old 30m interval becomes 30m
+    assert st["care"] == 70, st
+    assert st["hunger"] == 50 and st["happy"] == 60 and st["algae"] == 20 and st["waste"] == 1, st
+    assert st["age"] in (100, 101), st
+    print("  legacy FSH2: Guppy/Adult migration, seen state and 30m sleep mode OK")
+
+
+def case_legacy_chooser(program: Path):
+    now = int(time.time())
+    save = build_fsh2(stage=1, hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=1,
+                      age=10, care=0, last_saved=now)
+    proc, out = run_case(program, CHOOSER_SCRIPT, seeded_save=save)
+    require_success(proc, "legacy Egg/Fry chooser")
+    if out is None:
+        raise AssertionError("legacy Egg/Fry save was not written after species choice")
+    st = parse_fsh3(out)
+    assert st["species"] == 2, st  # Betta selected from the chooser.
+    assert st["growth"] == 1, st   # Old Fry stays a fry (age fallback).
+    assert st["seen_growth"] == 1 and st["seen_rank"] == 1, st
+    assert st["sleep_mode"] == 1, st  # Old static sleep screen preserved.
+    assert st["age"] in (10, 11), st
+    assert st["care"] == 0, st
+    print("  legacy Egg/Fry: chooser selects Betta without species morph and preserves state OK")
+
+
+def case_render_matrix(program: Path):
+    now = int(time.time())
+    # (species, growth, care, label): covers every main species and every
+    # growth stage; care also unlocks every tankmate rank through rank 5.
+    matrix = [
+        (0, 0, 0, "Goldfish/Egg"),
+        (1, 1, 5, "Guppy/Fry"),
+        (2, 2, 25, "Betta/Juvenile"),
+        (3, 3, 65, "Molly/Adult"),
+        (3, 4, 120, "Molly/Elder rank 4"),
+        (0, 4, 200, "Goldfish/Elder rank 5"),
+    ]
+    for species, growth, care, label in matrix:
+        rank = 1 if care < 25 else 2 if care < 65 else 3 if care < 120 else 4 if care < 200 else 5
+        save = build_fsh3(species=species, growth=growth, seen_growth=growth, seen_rank=rank,
+                          hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=0,
+                          feed_tally=0, tool_xp_today=0, age=0, care=care, last_saved=now)
+        proc, out = run_case(program, RENDER_SCRIPT, seeded_save=save)
+        require_success(proc, f"render {label}")
+        if out is None:
+            raise AssertionError(f"render {label}: save disappeared")
+        st = parse_fsh3(out)
+        if st["species"] != species or st["growth"] != growth:
+            raise AssertionError(f"render {label}: state changed to {st}")
+    print("  render matrix: all main species, Egg..Elder, and rank 2-5 tankmates OK")
+
+
+def case_sleep_screen(program: Path):
+    now = int(time.time())
+    for sleep_mode, label in ((1, "Static"), (2, "30m live")):
+        save = build_fsh3(species=0, growth=3, seen_growth=3, seen_rank=3,
+                          hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=sleep_mode,
+                          feed_tally=0, tool_xp_today=0, age=10, care=65, last_saved=now)
+        proc, out = run_case(program, "900:SLEEP;3500:ENTER", seeded_save=save, after_wake="2200:QUIT")
+        require_success(proc, f"sleep screen {label}")
+        if "Entering activity: Sleep" not in proc.stdout:
+            raise AssertionError(f"sleep screen {label}: Sleep activity was not entered\n{proc.stdout[-2000:]}")
+        if out != save:
+            raise AssertionError(f"sleep screen {label}: timer/sleep rendering wrote fishpet.dat")
+    print("  sleep screen: Static and 30m live render without writing state OK")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Test the Fish Tank in the native simulator")
+    parser.add_argument("--program", type=Path, default=DEFAULT_PROGRAM)
+    parser.add_argument("--timeout", type=float, default=25.0)
+    args = parser.parse_args()
+    if not args.program.exists():
+        raise SystemExit(f"Simulator program not found: {args.program}")
+
+    print(f"Testing Fish Tank in {args.program}")
+    case_fresh_tank(args.program)
+    case_no_species_no_save(args.program)
+    case_legacy_migration(args.program)
+    case_legacy_chooser(args.program)
+    case_render_matrix(args.program)
+    case_sleep_screen(args.program)
+    print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools and save OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

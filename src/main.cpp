@@ -1605,7 +1605,7 @@ void setup() {
     display.setInverted(false);
     renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
     renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
-    const uint8_t frame = fishpet::renderSleepScreen(renderer, true);
+    const uint8_t frame = fishpet::renderSleepScreen(renderer);
     const auto refreshMode = (frame % 6 == 0) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
     renderer.displayBuffer(refreshMode, true);
     const uint32_t refreshMin = fishpet::sleepRefreshMinutes();

@@ -129,6 +129,11 @@ jobs:
           g++ -std=c++17 -O1 -Isrc/vn/v2 test/vn2/trace_main.cpp src/vn/v2/CsVm.cpp src/vn/v2/VnPack2.cpp -o /tmp/vn2trace
           /tmp/vn2trace test/vn/fixtures/vn2_smoke.vnpack --scene startup --picks 0 --max-steps 100 | tee /tmp/vn2trace.txt
           grep -q "Helper scene reached." /tmp/vn2trace.txt
+      - name: Run Fish Tank model tests
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O1 -Isrc/activities/plugins test/fishpet/test_fishpet_model.cpp src/activities/plugins/FishPetState.cpp -o /tmp/test_fishpet_model
+          /tmp/test_fishpet_model
 
   vn-simulator-smoke:
     runs-on: ubuntu-latest
@@ -154,6 +159,9 @@ jobs:
 
       - name: Run RSS sync smoke test
         run: python3 scripts/test_rss_sync.py
+
+      - name: Run Fish Tank simulator test
+        run: python3 scripts/test_fishpet.py
 
   # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
   # PR requirements.
