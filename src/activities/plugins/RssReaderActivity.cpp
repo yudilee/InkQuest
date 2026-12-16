@@ -100,28 +100,21 @@ const char* transportErrorLabel(HttpDownloader::DownloadError error) {
     case HttpDownloader::INSUFFICIENT_SPACE: return "No free space";
     case HttpDownloader::UNAUTHORIZED: return "HTTP 401/403";
     case HttpDownloader::FILE_EXISTS: return "File exists";
-    case HttpDownloader::OUT_OF_MEMORY: return "Out of memory";
   }
   return "Download error";
 }
 
 HttpDownloader::DownloadError downloadRssUrl(const std::string& url, const std::string& destPath,
                                              const size_t maxBytes, const uint8_t maxAttempts) {
-  const bool https = url.rfind("https://", 0) == 0;
   HttpDownloader::DownloadOptions opts;
-  opts.transport = https ? HttpDownloader::Transport::WOLFSSL : HttpDownloader::Transport::ESP_HTTP;
+  // RSS uses the ESP-IDF TLS transport deliberately. wolfSSL's handshake and
+  // response-header bookkeeping can exhaust the C3 heap after Wi-Fi is up;
+  // mbedTLS reports allocation failures through esp_http_client instead of
+  // letting std::vector/operator new abort the firmware.
+  opts.transport = HttpDownloader::Transport::ESP_HTTP;
   opts.maxBytes = maxBytes;
   opts.maxAttempts = maxAttempts;
-  auto result = HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", opts);
-  if (https && result == HttpDownloader::OUT_OF_MEMORY) {
-    // wolfSSL's working set can be too large for the C3 after Wi-Fi has
-    // allocated its buffers. Retry once with the lighter mbedTLS transport.
-    LOG_ERR("RSS", "Retrying HTTPS download over ESP_HTTP after out-of-memory");
-    Storage.remove(destPath.c_str());
-    opts.transport = HttpDownloader::Transport::ESP_HTTP;
-    result = HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", opts);
-  }
-  return result;
+  return HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", opts);
 }
 
 std::string formatAgeAgo(uint64_t syncSec) {

@@ -16,9 +16,7 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <exception>
 #include <functional>
-#include <new>
 #include <string>
 #include <utility>
 
@@ -773,24 +771,6 @@ HttpDownloader::DownloadError runGet(const std::string& url, const std::string& 
 #endif
   return runGetDefault(url, username, password, credentialOrigin, hasCredentials, sink, bufferSize);
 }
-
-// A failed allocation inside the HTTP/TLS stack must become a retryable
-// download error, not an uncaught std::bad_alloc that aborts the firmware.
-HttpDownloader::DownloadError runGetGuarded(const std::string& url, const std::string& username,
-                                            const std::string& password,
-                                            const std::string_view authorizationOrigin, Sink& sink,
-                                            const size_t bufferSize,
-                                            const HttpDownloader::Transport transport) {
-  try {
-    return runGet(url, username, password, authorizationOrigin, sink, bufferSize, transport);
-  } catch (const std::bad_alloc&) {
-    LOG_ERR("HTTP", "Out of memory during request");
-    return HttpDownloader::OUT_OF_MEMORY;
-  } catch (const std::exception& e) {
-    LOG_ERR("HTTP", "Request failed with exception: %s", e.what());
-    return HttpDownloader::HTTP_ERROR;
-  }
-}
 }  // namespace
 
 bool HttpDownloader::fetchUrl(const std::string& url, Stream& outContent, const std::string& username,
@@ -841,7 +821,7 @@ HttpDownloader::DownloadError HttpDownloader::streamUrl(const std::string& url, 
   sink.progress = std::move(progress);
   sink.shouldCancel = std::move(options.shouldCancel);
   const size_t bufferSize = options.bufferSize > 0 ? options.bufferSize : DEFAULT_DOWNLOAD_BUFFER_SIZE;
-  const auto result = runGetGuarded(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
+  const auto result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
   // The guard reads success in its destructor to discard failed sessions and their final URLs.
   // cppcheck-suppress unreadVariable
   sessionGuard.success = result == OK;
@@ -1012,7 +992,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     sink.downloaded = before;
     sink.rangeIgnored = sink.retryable = sink.invalidResponse = false;
     sink.responseEnd = 0;
-    result = runGetGuarded(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
+    result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
     if (sink.destinationError != OK) result = sink.destinationError;
     if (fileOpen) {
       const bool synced = file.sync();

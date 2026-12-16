@@ -19,7 +19,7 @@
 
 ## Fixed
 
-- **Network allocation failures no longer abort the device.** `HttpDownloader` now converts `std::bad_alloc` (and other uncaught standard exceptions) from the HTTP/TLS stack into an `OUT_OF_MEMORY`/download error instead of terminating. RSS retries an HTTPS download over the lighter ESP_HTTP/mbedTLS transport once after an out-of-memory failure, and device logs now include free-heap and largest-block values for each feed.
+- **RSS no longer triggers the TLS out-of-memory abort.** RSS/HTTPS downloads now use the ESP-IDF TLS transport (which reports allocation failure as an error) instead of the wolfSSL client whose response-header vectors could abort the C3 after Wi-Fi allocation. Device logs now include free-heap and largest-block values at sync start and before every feed.
 
 - **RSS sync no longer treats an empty 200 response as a successful feed.** If a response contains no RSS/Atom items (for example an HTML page or a wrong URL), the reader reports `No RSS/Atom items`, keeps the previous article cache, and shows the error in the web feed manager instead of silently replacing the cache.
 - **RSS feed downloads accept larger documents:** the XML cap is now 2 MiB (was 256 KiB), which many full-content feeds exceed. Transport failures are labelled (`HTTP/TLS error`, `HTTP 401/403`, `SD write error`, and so on) instead of only an `Err N` code.
