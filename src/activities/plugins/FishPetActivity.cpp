@@ -25,7 +25,6 @@ constexpr unsigned long kSleepStepMs = 10000UL;
 constexpr unsigned long kSaveDebounceMs = 60000UL;
 constexpr unsigned long kStatusMs = 2200UL;
 constexpr unsigned long kMilestoneStatusMs = 3200UL;
-constexpr int kMaxFastRefreshes = 20;
 
 const char* const kStarterDescriptions[fishpet::kStarterSpeciesCount] = {
     "Round body, big two-lobed fan tail",
@@ -95,12 +94,10 @@ void FishPetActivity::onEnter() {
   dirty_ = false;
   milestoneSave_ = false;
   paused_ = false;
-  fullCleanOnce_ = false;
   toolIdx_ = 0;
   lightOn_ = true;
   sleeping_ = false;
   animFrame_ = 0;
-  fastRefreshes_ = 0;
   foodX_ = foodY_ = toyX_ = toyY_ = -1;
   heartFrames_ = 0;
   celebrateFrames_ = 0;
@@ -131,7 +128,6 @@ void FishPetActivity::onEnter() {
       announceIfMilestone(std::min(beforeGrowth, pet_.seenGrowth), std::min(beforeRank, pet_.seenRank));
     }
   }
-  fullCleanOnce_ = true;
   requestUpdate(true);
 }
 
@@ -214,7 +210,6 @@ bool FishPetActivity::announceIfMilestone(uint8_t beforeGrowth, uint8_t beforeRa
   }
   statusUntil_ = millis() + kMilestoneStatusMs;
   celebrateFrames_ = 4;
-  fullCleanOnce_ = false;
   milestoneSave_ = true;
   pet_.seenGrowth = pet_.growth;
   pet_.seenRank = newRank;
@@ -243,8 +238,6 @@ void FishPetActivity::selectSpecies(int idx) {
   initActorsForLayout();
   statusMsg_ = std::string(fishpet::speciesName(pet_.species)) + " is ready!";
   statusUntil_ = millis() + kStatusMs;
-  fastRefreshes_ = 0;
-  fullCleanOnce_ = true;
   saveStateNow();
   requestUpdate(true);
 }
@@ -601,8 +594,6 @@ void FishPetActivity::activateTool(int idx) {
   const uint8_t beforeRank = fishpet::rankForCare(pet_.carePoints);
   const fishpet::ToolResult result = fishpet::applyTool(pet_, idx, currentEpoch());
 
-  if (idx == fishpet::Clean) fullCleanOnce_ = true;
-
   if (result.effective) {
     dirty_ = true;
     if (idx == fishpet::Filter) filterFrames_ = 4;
@@ -939,15 +930,9 @@ void FishPetActivity::render(RenderLock&&) {
 }
 
 void FishPetActivity::presentFrame() {
-  const bool doHalf = fullCleanOnce_ || (fastRefreshes_ >= kMaxFastRefreshes);
-  fullCleanOnce_ = false;
-  if (doHalf) {
-    fastRefreshes_ = 0;
-    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-  } else {
-    ++fastRefreshes_;
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-  }
+  // The aquarium is a live animation: never interrupt it with a HALF/FULL
+  // waveform. Partial FAST updates only, including entry, Clean and pause.
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
 void FishPetActivity::loop() {
@@ -1028,7 +1013,6 @@ void FishPetActivity::loop() {
                             (filterFrames_ > 0) || (cleanFrames_ > 0);
   if (!paused_ && (now - lastInputAt_ >= kPauseAfterMs) && !effectActive) {
     paused_ = true;
-    fullCleanOnce_ = true;
     statusMsg_ = "Paused (press any key)";
     statusUntil_ = 0;
     saveStateNow();
@@ -1064,7 +1048,6 @@ void FishPetActivity::loop() {
     }
     if (celebrateFrames_ > 0) {
       --celebrateFrames_;
-      if (celebrateFrames_ == 0) fullCleanOnce_ = true;
     }
     updateActors();
     requestUpdate();

@@ -1605,9 +1605,9 @@ void setup() {
     display.setInverted(false);
     renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
     renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
-    const uint8_t frame = fishpet::renderSleepScreen(renderer);
-    const auto refreshMode = (frame % 6 == 0) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
-    renderer.displayBuffer(refreshMode, true);
+    fishpet::renderSleepScreen(renderer);
+    // Aquarium sleep wakes are partial-only too: avoid periodic full flashes.
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH, true);
     const uint32_t refreshMin = fishpet::sleepRefreshMinutes();
     Storage.shutdown();
     display.deepSleep();

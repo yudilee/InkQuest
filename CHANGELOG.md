@@ -3,10 +3,16 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,018,160` bytes / `535,440` bytes free in OTA partition)  
-**SHA-256:** `0ac5079d13cdac615745f473db35c406dd7852f978b28cb3f1e91f6a38abd7f3`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,018,064` bytes / `535,536` bytes free in OTA partition)  
+**SHA-256:** `4ee60bbfd086a9d96532d342e1ddb9bdd9f84d1453702ee44e2acc6684ca7bb3`
 
 ---
+
+## Virtual Aquarium — Flicker-Free Partial-Only Refresh
+
+- **FAST_REFRESH only.** The Fish Tank interactive render loop now issues only partial `FAST_REFRESH` updates. Removed every `HALF_REFRESH` cleanup trigger: first entry, manual Clean, the 20-second auto-pause transition, the periodic every-20-fast-updates pass, and growth/rank celebration end. The 20-second battery-saving auto-pause still stops drawing after no input and any button resumes it, but it no longer flashes the panel.
+- **Fish sleep screens too.** Entering the aquarium sleep screen and the 30m/1h live timer wakes now use `FAST_REFRESH` only instead of a HALF waveform on matching frames. The deliberate tradeoff is gradual e-ink ghosting in exchange for flicker-free animation; sleep-screen timer wakes still never write save state.
+- **Testing/build.** Host tests and simulator regressions pass. Firmware build: `6,018,064` bytes (`535,536` bytes free in the OTA partition), RAM `75,532 / 327,680` bytes.
 
 ## Virtual Aquarium — Detailed Line-Art Sprite, Scenery & Effects Upgrade
 

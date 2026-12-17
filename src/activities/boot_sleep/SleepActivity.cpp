@@ -603,7 +603,8 @@ void SleepActivity::onEnter() {
   if (fishpet::isSleepScreenEnabled()) {
     display.setInverted(false);
     fishpet::renderSleepScreen(renderer);
-    renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+    // The aquarium follows a partial-only refresh policy: no HALF/FULL flash.
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
     monochromeFrame = true;
     return;
   }

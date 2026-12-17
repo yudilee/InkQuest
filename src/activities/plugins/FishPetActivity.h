@@ -30,7 +30,6 @@ class FishPetActivity final : public Activity {
   bool dirty_ = false;
   bool milestoneSave_ = false;
   bool paused_ = false;
-  bool fullCleanOnce_ = false;
 
   int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep
   bool lightOn_ = true;
@@ -63,7 +62,6 @@ class FishPetActivity final : public Activity {
   int bubbleY_ = 420;
 
   int animFrame_ = 0;
-  int fastRefreshes_ = 0;
   int foodX_ = -1;
   int foodY_ = -1;
   int toyX_ = -1;

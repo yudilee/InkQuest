@@ -3,8 +3,8 @@
 **Status:** implemented in this checkout, including the rank 6–8 community,
 schooling/Corydoras/Betta behavior, plant/hardscape expansion, and the
 source-sheet 1× line-art sprite/scenery upgrade (redrawn fish, plants,
-hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects).
-Save format is still `FSH3` (with `FSH2` migration); host model/community tests
+hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects),
+and the flicker-free FAST-only refresh policy. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
 live in `test/fishpet/` and the simulator regression is
 `scripts/test_fishpet.py`.
 
@@ -497,7 +497,7 @@ introduced.
    regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
    screen, and legacy migration (`scripts/test_fishpet.py`); the generator
    reproduces its headers deterministically before the formatting pass. Flash
-   remains well inside the C3 budget (release image 6,018,160 bytes, 535,440
+   remains well inside the C3 budget (release image 6,018,064 bytes, 535,536
    bytes free in OTA; RAM 75,532 / 327,680); no full-screen buffer, PSRAM, or
    heap sprite allocation was added.
 10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
@@ -510,3 +510,12 @@ introduced.
     clears transient effect frames (`cleanFrames_`, `pufferPuffFrames_`, and
     puffer cooldown). Active animation cadence remains the designed **900 ms**;
     all transient effects remain outside the save format.
+12. **Partial-only flicker policy:** the interactive tank uses
+    `FAST_REFRESH` for every update; HALF/FULL cleanup has been removed from
+    entry, Clean, the 20-second auto-pause transition, the old periodic
+    every-20-fast-update pass, and celebration end. The fish sleep screen on
+    manual entry and 30m/1h live timer wakes also uses `FAST_REFRESH` only.
+    Gradual e-ink ghosting is accepted deliberately to keep the tank free of
+    full black flashes. The battery-saving 20 s auto-pause still stops drawing
+    after no input and any button resumes it, but no longer triggers a
+    full-refresh cleanup. Timer wakes continue to write no save state.
