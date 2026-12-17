@@ -19,7 +19,7 @@ constexpr uint16_t kPersistedToolLastXpOffset = 36;
 const char* const kSpeciesNames[SpeciesCount] = {"Goldfish",   "Guppy",   "Betta",      "Molly",
                                                  "Pufferfish", "Catfish", "Neon Tetra", "Corydoras"};
 const char* const kGrowthNames[GrowthCount] = {"Egg", "Fry", "Juvenile", "Adult", "Elder"};
-const char* const kToolNames[ToolCount] = {"Feed", "Clean", "Filter", "Medicine", "Play", "Light", "Sleep"};
+const char* const kToolNames[ToolCount] = {"Feed", "Clean", "Filter", "Medicine", "Play", "Light", "Sleep", "Fresh"};
 
 bool validClock(uint64_t nowSec) { return nowSec >= kValidEpochSec; }
 

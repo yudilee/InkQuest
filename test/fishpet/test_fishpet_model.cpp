@@ -30,6 +30,7 @@ static void testNamesAndTiers() {
   CHECK(std::strcmp(speciesName(Catfish), "Catfish") == 0);
   CHECK(std::strcmp(growthName(Elder), "Elder") == 0);
   CHECK(std::strcmp(toolName(Sleep), "Sleep") == 0);
+  CHECK(std::strcmp(toolName(Fresh), "Fresh") == 0);
   CHECK(rankForCare(0) == 1);
   CHECK(rankForCare(25) == 2);
   CHECK(rankForCare(65) == 3);

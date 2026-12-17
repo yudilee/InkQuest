@@ -36,6 +36,10 @@ NO_SAVE_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2400:BACK;3400:QUIT"
 MIGRATE_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;3000:BACK;4000:QUIT"
 CHOOSER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2500:DOWN;2700:DOWN;2900:ENTER;4000:BACK;5000:QUIT"
 RENDER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;3000:BACK;4000:QUIT"
+START_FRESH_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2400:LEFT;2800:ENTER;3300:DOWN;3700:ENTER;4700:BACK;5700:QUIT"
+START_FRESH_PICK_SCRIPT = ("1200:DOWN;1500:DOWN;1800:ENTER;2400:LEFT;2800:ENTER;3300:DOWN;3700:ENTER;"
+                           "4700:DOWN;5000:ENTER;5800:BACK;6800:QUIT")
+START_FRESH_CANCEL_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2400:LEFT;2800:ENTER;3300:BACK;4300:BACK;5300:QUIT"
 
 
 def build_fsh2(stage, hunger, algae, happy, sick, waste, sleep_mode, age, care, last_saved):
@@ -297,6 +301,39 @@ def case_sleep_screen(program: Path):
     print("  sleep screen: Static and 30m live at ranks 3/7/8 render without writing state OK")
 
 
+def case_start_fresh(program: Path):
+    now = int(time.time())
+    save = build_fsh3(species=3, growth=4, seen_growth=4, seen_rank=5, hunger=80, algae=12, happy=85,
+                      sick=0, waste=0, sleep_mode=2, feed_tally=0, tool_xp_today=0, age=10, care=200,
+                      last_saved=now)
+
+    proc, out = run_case(program, START_FRESH_CANCEL_SCRIPT, seeded_save=save)
+    require_success(proc, "start fresh cancel")
+    if out is None:
+        raise AssertionError("cancelling Start Fresh erased the save")
+    st = parse_fsh3(out)
+    assert st["species"] == 3 and st["care"] == 200 and st["sleep_mode"] == 2, st
+
+    proc, out = run_case(program, START_FRESH_SCRIPT, seeded_save=save)
+    require_success(proc, "start fresh erase")
+    if out is not None:
+        raise AssertionError("Start Fresh did not erase the old save by exiting the chooser")
+
+    proc, out = run_case(program, START_FRESH_PICK_SCRIPT, seeded_save=save)
+    require_success(proc, "start fresh pick")
+    if out is None:
+        raise AssertionError("Start Fresh chooser did not write a new save")
+    st = parse_fsh3(out)
+    assert st["species"] == 1, st
+    assert st["growth"] == 0, st
+    assert st["seen_growth"] == 0 and st["seen_rank"] == 1, st
+    assert st["care"] == 0 and st["age"] == 0, st
+    assert st["sleep_mode"] == 0, st
+    assert st["hunger"] == 80 and st["algae"] == 12 and st["happy"] == 85, st
+    assert st["feed_tally"] == 0 and st["tool_xp_today"] == 0, st
+    print("  start fresh: cancel keeps state; confirm erases and allows a new fish with reset progress OK")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Test the Fish Tank in the native simulator")
     parser.add_argument("--program", type=Path, default=DEFAULT_PROGRAM)
@@ -313,7 +350,8 @@ def main() -> int:
     case_render_matrix(args.program)
     case_rank_unlock_announcements(args.program)
     case_sleep_screen(args.program)
-    print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools and save OK")
+    case_start_fresh(args.program)
+    print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools, Start Fresh and save OK")
     return 0
 
 

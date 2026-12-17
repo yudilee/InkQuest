@@ -2,6 +2,7 @@
 
 #include <HalDisplay.h>
 #include <MappedInputManager.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include "FishPetScene.h"
 #include "FishPetSprites.h"
 #include "FishPetStageSprites.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -94,6 +96,7 @@ void FishPetActivity::onEnter() {
   dirty_ = false;
   milestoneSave_ = false;
   paused_ = false;
+  ignoreInputUntil_ = 0;
   toolIdx_ = 0;
   lightOn_ = true;
   sleeping_ = false;
@@ -240,6 +243,64 @@ void FishPetActivity::selectSpecies(int idx) {
   statusUntil_ = millis() + kStatusMs;
   saveStateNow();
   requestUpdate(true);
+}
+
+void FishPetActivity::promptStartFresh() {
+  auto confirm = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, "Start Fresh?",
+                                                         "Erase this fish and all tank progress.");
+  if (!confirm) {
+    statusMsg_ = "Could not open Start Fresh";
+    statusUntil_ = millis() + kStatusMs;
+    requestUpdate();
+    return;
+  }
+  confirm->setOptionLabels("Cancel", "Start Fresh");
+  startActivityForResult(std::move(confirm), [this](const ActivityResult& result) {
+    const unsigned long now = millis();
+    lastStepAt_ = lastInputAt_ = lastSyncAt_ = now;
+    paused_ = false;
+    // The confirmation activity's closing Confirm release can still be seen by
+    // this parent loop; ignore input briefly so it cannot re-open the dialog or
+    // auto-pick a species in the fresh chooser.
+    ignoreInputUntil_ = now + 600UL;
+    if (result.isCancelled) {
+      statusMsg_ = "Start fresh cancelled";
+      statusUntil_ = now + kStatusMs;
+      return;
+    }
+    if (!fishpet::deletePetStateFile()) {
+      statusMsg_ = "Could not erase tank save";
+      statusUntil_ = now + kStatusMs;
+      return;
+    }
+    resetTankToFresh();
+  });
+}
+
+void FishPetActivity::resetTankToFresh() {
+  pet_ = fishpet::PetState{};
+  choosingSpecies_ = true;
+  speciesChoiceIdx_ = 0;
+  loadedFromFile_ = false;
+  dirty_ = false;
+  milestoneSave_ = false;
+  paused_ = false;
+  lightOn_ = true;
+  sleeping_ = false;
+  toolIdx_ = 0;
+  animFrame_ = 0;
+  foodX_ = foodY_ = toyX_ = toyY_ = -1;
+  heartFrames_ = 0;
+  celebrateFrames_ = 0;
+  filterFrames_ = 0;
+  cleanFrames_ = 0;
+  pufferPuffFrames_ = 0;
+  pufferCooldown_ = 0;
+  statusMsg_.clear();
+  statusUntil_ = 0;
+  const unsigned long now = millis();
+  lastStepAt_ = lastInputAt_ = lastSyncAt_ = lastSaveAt_ = now;
+  groupCount_ = 0;
 }
 
 void FishPetActivity::initActorsForLayout() {
@@ -542,6 +603,11 @@ void FishPetActivity::activateTool(int idx) {
   lastInputAt_ = now;
   syncElapsed(true);
 
+  if (idx == fishpet::Fresh) {
+    promptStartFresh();
+    return;
+  }
+
   if (idx == fishpet::Light) {
     lightOn_ = !lightOn_;
     statusMsg_ = lightOn_ ? "Tank light ON" : "Tank light OFF";
@@ -655,9 +721,9 @@ void FishPetActivity::drawToolbar(const fishpet::AquariumLayout& layout) {
   const int innerW = layout.innerW;
   const int toolY = layout.toolbarY;
   const int toolH = layout.toolbarH;
-  const int slotW = innerW / 7;
+  const int slotW = innerW / fishpet::ToolCount;
   renderer.fillRect(innerX, toolY + toolH, innerW, 2, true);
-  for (int i = 0; i < 7; ++i) {
+  for (int i = 0; i < fishpet::ToolCount; ++i) {
     const int sx = innerX + i * slotW;
     const bool selected = (i == toolIdx_);
     if (selected) renderer.fillRect(sx + 2, toolY + 2, slotW - 4, toolH - 4, true);
@@ -689,7 +755,14 @@ void FishPetActivity::drawToolbar(const fishpet::AquariumLayout& layout) {
       default:
         break;
     }
-    if (icon) {
+    if (i == fishpet::Fresh) {
+      // Egg + plus glyph for starting a fresh tank.
+      const int ix = sx + (slotW - 20) / 2;
+      const int iy = toolY + (toolH - 24) / 2;
+      renderer.drawRoundedRect(ix, iy, 20, 24, 2, 10, fg);
+      renderer.drawLine(ix + 10, iy + 5, ix + 10, iy + 19, 2, fg);
+      renderer.drawLine(ix + 4, iy + 12, ix + 16, iy + 12, 2, fg);
+    } else if (icon) {
       const int ix = sx + (slotW - icon->width) / 2;
       const int iy = toolY + (toolH - icon->height) / 2;
       fishart::drawPackedSprite(renderer, *icon, ix, iy, 1, false, fg);
@@ -938,6 +1011,8 @@ void FishPetActivity::presentFrame() {
 void FishPetActivity::loop() {
   using B = MappedInputManager::Button;
   const unsigned long now = millis();
+
+  if (now < ignoreInputUntil_) return;
 
   if (mappedInput.wasReleased(B::Back)) {
     finish();

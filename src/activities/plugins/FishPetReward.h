@@ -15,6 +15,7 @@ constexpr char kSavePath[] = "/.crosspoint/fishpet.dat";
 // one-time species chooser.
 bool loadPetStateFromFile(PetState& state, bool* migrated = nullptr);
 bool savePetStateToFile(const PetState& state);
+bool deletePetStateFile();
 
 // Reader reward: elapsed decay first, then +2 care (and a small mood nudge).
 void awardCare(uint32_t points);

@@ -4,7 +4,7 @@
 schooling/Corydoras/Betta behavior, plant/hardscape expansion, and the
 source-sheet 1× line-art sprite/scenery upgrade (redrawn fish, plants,
 hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects),
-and the flicker-free FAST-only refresh policy. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
+the flicker-free FAST-only refresh policy, and the Start Fresh reset option. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
 live in `test/fishpet/` and the simulator regression is
 `scripts/test_fishpet.py`.
 
@@ -98,8 +98,8 @@ runtime screen geometry rather than hardcoded to one board.
 ## 2. Design principles
 
 1. **Preserve the existing feature identity:** a Tamagotchi aquarium that
-   rewards reading, with seven tools, community fish, decor, and an optional
-   sleep-screen aquarium.
+   rewards reading, with seven care tools plus a Fresh reset action, community
+   fish, decor, and an optional sleep-screen aquarium.
 2. **Device first:** no full-screen secondary framebuffer, no large heap
    allocations in `loop()`/`render()`, no new fonts/assets unless a later
    profiling step justifies them.
@@ -497,7 +497,7 @@ introduced.
    regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
    screen, and legacy migration (`scripts/test_fishpet.py`); the generator
    reproduces its headers deterministically before the formatting pass. Flash
-   remains well inside the C3 budget (release image 6,018,064 bytes, 535,536
+   remains well inside the C3 budget (release image 6,019,120 bytes, 534,480
    bytes free in OTA; RAM 75,532 / 327,680); no full-screen buffer, PSRAM, or
    heap sprite allocation was added.
 10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
@@ -519,3 +519,16 @@ introduced.
     full black flashes. The battery-saving 20 s auto-pause still stops drawing
     after no input and any button resumes it, but no longer triggers a
     full-refresh cleanup. Timer wakes continue to write no save state.
+13. **Start Fresh option:** the toolbar has an eighth **Fresh** slot (egg-plus
+    glyph) after Sleep. Pressing Confirm while Fresh is selected opens the
+    shared `ConfirmationActivity` prompt with Cancel as the default selection
+    (Down then Confirm chooses Start Fresh). Confirming deletes
+    `/.crosspoint/fishpet.dat` through `FishPetReward`, clears growth, care,
+    rank, tool XP, age, sleep mode and transient effects, and returns to the
+    starter-species chooser for a new fixed-species fish. Cancelling, or a
+    save-delete failure, leaves the current tank untouched and reports status.
+    A short input guard after the dialog closes prevents its closing Confirm
+    release from reopening the prompt or selecting a species. Exiting the fresh
+    chooser without picking a species leaves no save. Simulator regressions
+    cover cancel, erase-and-exit, and erase-and-reselect; the dialog screenshot
+    is `docs/screenshots/fishpet_start_fresh.png`.

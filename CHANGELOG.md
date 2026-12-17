@@ -3,10 +3,17 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,018,064` bytes / `535,536` bytes free in OTA partition)  
-**SHA-256:** `4ee60bbfd086a9d96532d342e1ddb9bdd9f84d1453702ee44e2acc6684ca7bb3`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,019,120` bytes / `534,480` bytes free in OTA partition)  
+**SHA-256:** `26ea5ca92de6f70feeff12fc092cd784ff59f680de4b51359883635bec1315da`
 
 ---
+
+## Virtual Aquarium — Start Fresh Option
+
+- **Fresh toolbar action.** Added an eighth toolbar slot, `Fresh` (egg-plus glyph), after Sleep. Confirm on Fresh opens the shared `Start Fresh?` prompt with **Cancel** selected by default; Down then Confirm chooses Start Fresh.
+- **What it erases.** Confirming deletes `/.crosspoint/fishpet.dat`, resets growth, care, rank, tool XP, age, sleep mode and transient effects, then returns to the four-species starter chooser. Cancelling, or a save-delete failure, leaves the current tank intact and reports status. Exiting the chooser without picking a fish leaves no save.
+- **Input safety and coverage.** A short input guard after the dialog closes prevents its closing Confirm release from reopening the prompt or auto-selecting a species. Simulator regressions cover Cancel, erase-and-exit, and erase-and-reselect (Guppy) with progress reset; the model test checks the Fresh tool name.
+- **Testing/build.** Host model and community tests pass; the full Fish Tank simulator suite (including the new Start Fresh cases), VN and RSS simulator tests pass. Firmware image: `6,019,120` bytes (`534,480` bytes free in OTA); RAM `75,532 / 327,680` bytes.
 
 ## Virtual Aquarium — Flicker-Free Partial-Only Refresh
 

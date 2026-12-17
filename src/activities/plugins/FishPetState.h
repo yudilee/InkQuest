@@ -43,7 +43,8 @@ enum Tool : uint8_t {
   Play = 4,
   Light = 5,
   Sleep = 6,
-  ToolCount = 7,
+  Fresh = 7,
+  ToolCount = 8,
 };
 
 enum SleepMode : uint8_t {

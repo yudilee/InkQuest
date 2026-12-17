@@ -48,6 +48,11 @@ bool savePetStateToFile(const PetState& state) {
   return true;
 }
 
+bool deletePetStateFile() {
+  if (!Storage.exists(kSavePath)) return true;
+  return Storage.remove(kSavePath);
+}
+
 void awardCare(uint32_t points) {
   if (points == 0) return;
   PetState state;

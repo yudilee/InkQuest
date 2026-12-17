@@ -30,8 +30,9 @@ class FishPetActivity final : public Activity {
   bool dirty_ = false;
   bool milestoneSave_ = false;
   bool paused_ = false;
+  unsigned long ignoreInputUntil_ = 0;
 
-  int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep
+  int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep, 7=Fresh
   bool lightOn_ = true;
   bool sleeping_ = false;
 
@@ -87,6 +88,8 @@ class FishPetActivity final : public Activity {
   bool syncElapsed(bool notify);
   bool announceIfMilestone(uint8_t beforeGrowth, uint8_t beforeRank);
   void selectSpecies(int idx);
+  void promptStartFresh();
+  void resetTankToFresh();
   void initActorsForLayout();
   void clampActorsToLayout();
   void updateActors();
