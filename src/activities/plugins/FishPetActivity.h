@@ -71,6 +71,9 @@ class FishPetActivity final : public Activity {
   int heartFrames_ = 0;
   int celebrateFrames_ = 0;
   int filterFrames_ = 0;
+  uint8_t cleanFrames_ = 0;
+  uint8_t pufferPuffFrames_ = 0;
+  uint8_t pufferCooldown_ = 0;
 
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;

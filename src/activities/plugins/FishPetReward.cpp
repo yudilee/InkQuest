@@ -192,8 +192,9 @@ uint8_t renderSleepScreen(GfxRenderer& renderer) {
     }
     gy = clampRange(gy, fullMinY, fullMaxY);
     const bool gflip = ((frame + gi * 3U + group.species) & 1U) != 0;
+    const bool pufferPuffed = live && ((frame % 3U) == 2U);
     drawTankFishGroup(renderer, state, group.species, group.count, group.kind, gx, gy, gflip ? -1 : 1,
-                      static_cast<uint8_t>(frame + gi), layout);
+                      static_cast<uint8_t>(frame + gi), layout, pufferPuffed);
   }
 
   char footer[64];

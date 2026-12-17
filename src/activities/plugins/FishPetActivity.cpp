@@ -105,6 +105,9 @@ void FishPetActivity::onEnter() {
   heartFrames_ = 0;
   celebrateFrames_ = 0;
   filterFrames_ = 0;
+  cleanFrames_ = 0;
+  pufferPuffFrames_ = 0;
+  pufferCooldown_ = 0;
   statusMsg_.clear();
   statusUntil_ = 0;
 
@@ -234,6 +237,9 @@ void FishPetActivity::selectSpecies(int idx) {
   foodX_ = foodY_ = toyX_ = toyY_ = -1;
   heartFrames_ = 0;
   filterFrames_ = 0;
+  cleanFrames_ = 0;
+  pufferPuffFrames_ = 0;
+  pufferCooldown_ = 0;
   initActorsForLayout();
   statusMsg_ = std::string(fishpet::speciesName(pet_.species)) + " is ready!";
   statusUntil_ = millis() + kStatusMs;
@@ -397,6 +403,9 @@ void FishPetActivity::updateCommunity(const fishpet::AquariumLayout& layout, uns
       group.y = fullMinY + ((fullMaxY - fullMinY) * static_cast<int>(depth) + 50) / 100;
       group.x += group.vx;
       bounce(group.x, group.vx, minX, maxX);
+    } else if (group.species == fishpet::Pufferfish && pufferPuffFrames_ > 0) {
+      // Hover in place while bloated before resuming normal swim.
+      group.y = clampInt(group.y, fullMinY, fullMaxY);
     } else {
       const int bandMinY = fullMinY + ((fullMaxY - fullMinY) * profile.minDepthPct + 50) / 100;
       const int bandMaxY = fullMinY + ((fullMaxY - fullMinY) * profile.maxDepthPct + 50) / 100;
@@ -482,6 +491,27 @@ void FishPetActivity::updateActors() {
 
   updateCommunity(layout, millis(), !sleeping_);
 
+  // Trigger pufferfish bloat when startled by close main-fish pass or periodic puff.
+  if (!sleeping_ && pet_.growth > fishpet::Egg && pufferPuffFrames_ == 0 && pufferCooldown_ == 0) {
+    const int mainCx = fishX_ + dw / 2;
+    const int mainCy = fishY_ + dh / 2;
+    bool startled = (animFrame_ % 22) == 5;
+    if (!startled) {
+      for (uint8_t i = 0; i < groupCount_; ++i) {
+        if (groups_[i].species != fishpet::Pufferfish) continue;
+        const int pw = fishart::stageDisplayWidth(fishpet::Pufferfish, pet_.growth);
+        const int ph = fishart::stageDisplayHeight(fishpet::Pufferfish, pet_.growth);
+        const int pcx = groups_[i].x + pw / 2;
+        const int pcy = groups_[i].y + ph / 2;
+        if (std::abs(mainCx - pcx) < 52 && std::abs(mainCy - pcy) < 42) {
+          startled = true;
+        }
+        break;
+      }
+    }
+    if (startled) pufferPuffFrames_ = 5;
+  }
+
   const int shrimpMin = layout.tankX + 54;
   const int shrimpMax = std::min(layout.tankX + layout.tankW - 60, layout.tankX + 200);
   shrimpX_ += shrimpVx_;
@@ -535,6 +565,9 @@ void FishPetActivity::activateTool(int idx) {
     foodX_ = foodY_ = toyX_ = toyY_ = -1;
     heartFrames_ = 0;
     filterFrames_ = 0;
+    cleanFrames_ = 0;
+    pufferPuffFrames_ = 0;
+    pufferCooldown_ = 0;
     switch (pet_.sleepMode) {
       case fishpet::SleepOff:
         statusMsg_ = "Awake (Sleep Screen OFF)";
@@ -573,6 +606,11 @@ void FishPetActivity::activateTool(int idx) {
   if (result.effective) {
     dirty_ = true;
     if (idx == fishpet::Filter) filterFrames_ = 4;
+    if (idx == fishpet::Clean) cleanFrames_ = 4;
+    if ((idx == fishpet::Clean || idx == fishpet::Filter || idx == fishpet::Play) && !sleeping_ &&
+        pet_.growth > fishpet::Egg && pufferCooldown_ == 0) {
+      pufferPuffFrames_ = 5;
+    }
     if ((idx == fishpet::Feed || idx == fishpet::Play) && sleeping_) {
       sleeping_ = false;
       lightOn_ = true;
@@ -633,33 +671,37 @@ void FishPetActivity::drawToolbar(const fishpet::AquariumLayout& layout) {
     const bool selected = (i == toolIdx_);
     if (selected) renderer.fillRect(sx + 2, toolY + 2, slotW - 4, toolH - 4, true);
     if (i > 0) renderer.fillRect(sx, toolY, 1, toolH, true);
-    const int ix = sx + (slotW - 36) / 2;
-    const int iy = toolY + (toolH - 30) / 2;
     const bool fg = !selected;
+    const fishart::PackedSprite* icon = nullptr;
     switch (i) {
       case 0:
-        fishart::drawSpriteRuns(renderer, fishart::kIconFeed, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconFeed;
         break;
       case 1:
-        fishart::drawSpriteRuns(renderer, fishart::kIconClean, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconClean;
         break;
       case 2:
-        fishart::drawSpriteRuns(renderer, fishart::kIconFilter, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconFilter;
         break;
       case 3:
-        fishart::drawSpriteRuns(renderer, fishart::kIconMed, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconMed;
         break;
       case 4:
-        fishart::drawSpriteRuns(renderer, fishart::kIconHeart, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconHeart;
         break;
       case 5:
-        fishart::drawSpriteRuns(renderer, fishart::kIconLight, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconLight;
         break;
       case 6:
-        fishart::drawSpriteRuns(renderer, fishart::kIconSleep, 12, ix, iy, 3, false, fg);
+        icon = &fishart::kIconSleep;
         break;
       default:
         break;
+    }
+    if (icon) {
+      const int ix = sx + (slotW - icon->width) / 2;
+      const int iy = toolY + (toolH - icon->height) / 2;
+      fishart::drawPackedSprite(renderer, *icon, ix, iy, 1, false, fg);
     }
   }
 }
@@ -689,7 +731,11 @@ void FishPetActivity::drawSpeciesChooser() {
     renderer.drawRect(cardX, y, cardW, cardH, selected ? 3 : 1, true);
     if (selected) renderer.fillRect(cardX, y, 8, cardH, true);
 
-    fishart::drawStageSprite(renderer, static_cast<uint8_t>(i), fishpet::Adult, 0, cardX + 34, y + (cardH - 54) / 2, 3,
+    const fishart::StageSprite& preview = fishart::stageSprite(static_cast<uint8_t>(i), fishpet::Adult, 0);
+    const int previewScale = 2;
+    const int previewX = cardX + 16 + (108 - preview.width * previewScale) / 2;
+    const int previewY = y + (cardH - preview.height * previewScale) / 2;
+    fishart::drawStageSprite(renderer, static_cast<uint8_t>(i), fishpet::Adult, 0, previewX, previewY, previewScale,
                              false);
 
     renderer.drawText(UI_12_FONT_ID, cardX + 134, y + 30, fishpet::speciesName(static_cast<uint8_t>(i)), true,
@@ -755,43 +801,61 @@ void FishPetActivity::render(RenderLock&&) {
                std::max(layout.waterTop + 10, bubbleY_ - 26), 6);
   }
   if (foodX_ >= 0 && foodY_ >= 0) {
-    renderer.fillRect(foodX_ - 2, foodY_ - 2, 5, 5, true);
-    renderer.fillRect(foodX_ + 8, foodY_ - 10, 4, 4, true);
+    const int drift = (animFrame_ & 1) ? 2 : -2;
+    renderer.fillRect(foodX_ - 2 + drift, foodY_ - 2, 5, 5, true);
+    renderer.fillRect(foodX_ + 8 - drift, foodY_ - 10, 4, 4, true);
+    renderer.fillRect(foodX_ - 6 - drift, foodY_ - 16, 3, 3, true);
   }
   if (toyX_ >= 0 && toyY_ >= 0) {
     renderer.fillRoundedRect(toyX_ - 7, toyY_ - 7, 14, 14, 7, Color::Black);
     renderer.fillRoundedRect(toyX_ - 4, toyY_ - 4, 8, 8, 4, Color::White);
   }
   if (filterFrames_ > 0) {
-    const int range = std::max(40, layout.sandTop - layout.waterTop - 120);
-    for (int i = 0; i < 3; ++i) {
-      const int bx = clampInt(fishX_ + dw / 2 - 22 + i * 18 + ((animFrame_ * 7 + i * 11) % 13) - 6, layout.tankX + 8,
-                              layout.tankX + layout.tankW - 20);
-      const int by = layout.waterTop + 36 + ((animFrame_ * 17 + i * 29) % range);
-      drawBubble(bx, by, 7 + ((i & 1) ? 2 : 0));
+    const int range = std::max(40, layout.sandTop - layout.waterTop - 80);
+    for (int i = 0; i < 6; ++i) {
+      const int bx = clampInt(layout.tankX + 36 + i * 68 + (((animFrame_ + i) & 1) ? 4 : -4), layout.tankX + 10,
+                              layout.tankX + layout.tankW - 18);
+      const int by = layout.sandTop - 24 - ((animFrame_ * 28 + i * 47) % range);
+      drawBubble(bx, by, 5 + ((i & 1) ? 3 : 0));
+    }
+  }
+  if (cleanFrames_ > 0) {
+    static constexpr int kCleanSparkX[5] = {72, 168, 254, 336, 396};
+    static constexpr int kCleanSparkY[5] = {68, 134, 84, 152, 92};
+    for (int i = 0; i < 5; ++i) {
+      if (((i + animFrame_) & 1) != 0) continue;
+      const int sx = clampInt(layout.tankX + kCleanSparkX[i], layout.tankX + 14, layout.tankX + layout.tankW - 14);
+      const int sy = clampInt(layout.waterTop + kCleanSparkY[i], layout.waterTop + 14, layout.sandTop - 14);
+      renderer.drawLine(sx - 5, sy, sx + 5, sy, 2, true);
+      renderer.drawLine(sx, sy - 5, sx, sy + 5, 2, true);
     }
   }
 
   // Main fish (egg rests on sand; fry and older stages swim in the same species).
+  const bool puffedNow = pufferPuffFrames_ > 0;
   if (pet_.growth == fishpet::Egg) {
     const int ex = layout.tankX + layout.tankW / 2 - dw / 2;
     const int ey = layout.sandTop - dh + 4;
-    fishpet::drawTankFish(renderer, pet_, pet_.species, ex, ey, 1, animFrame_);
+    fishpet::drawTankFish(renderer, pet_, pet_.species, ex, ey, 1, animFrame_, false);
   } else {
-    fishpet::drawTankFish(renderer, pet_, pet_.species, fishX_, fishY_, fishVx_, animFrame_);
+    fishpet::drawTankFish(renderer, pet_, pet_.species, fishX_, fishY_, fishVx_, animFrame_, puffedNow);
   }
 
   for (uint8_t gi = 0; gi < groupCount_; ++gi) {
     const GroupRuntime& group = groups_[gi];
     fishpet::drawTankFishGroup(renderer, pet_, group.species, group.count, group.kind, group.x, group.y, group.vx,
-                               animFrame_, layout);
+                               animFrame_, layout, puffedNow);
   }
 
   // Behavior indicators.
   if (sleeping_ && pet_.growth > fishpet::Egg) {
     renderer.drawText(UI_10_FONT_ID, fishX_ + dw + 2, fishY_ - 24, "Zzz", true, EpdFontFamily::BOLD);
   } else if (heartFrames_ > 0) {
-    fishart::drawSpriteRuns(renderer, fishart::kIconHeart, 12, fishX_ + dw / 2 - 12, fishY_ - 24, 2, false, true);
+    const int floatY =
+        std::max(layout.waterTop + 6, fishY_ - fishart::kIconFloatingHeart.height - 6 - (4 - heartFrames_) * 5);
+    const int swayX = ((animFrame_ & 1) ? 2 : -2);
+    fishart::drawPackedSprite(renderer, fishart::kIconFloatingHeart,
+                              fishX_ + (dw - fishart::kIconFloatingHeart.width) / 2 + swayX, floatY, 1, false, true);
   } else if (pet_.sick && !sleeping_) {
     renderer.drawText(UI_10_FONT_ID, fishX_ + dw + 4, fishY_ - 24, "!", true, EpdFontFamily::BOLD);
   }
@@ -960,8 +1024,8 @@ void FishPetActivity::loop() {
     if (changed) requestUpdate();
   }
 
-  const bool effectActive =
-      (foodX_ >= 0) || (toyX_ >= 0) || (heartFrames_ > 0) || (celebrateFrames_ > 0) || (filterFrames_ > 0);
+  const bool effectActive = (foodX_ >= 0) || (toyX_ >= 0) || (heartFrames_ > 0) || (celebrateFrames_ > 0) ||
+                            (filterFrames_ > 0) || (cleanFrames_ > 0);
   if (!paused_ && (now - lastInputAt_ >= kPauseAfterMs) && !effectActive) {
     paused_ = true;
     fullCleanOnce_ = true;
@@ -991,6 +1055,13 @@ void FishPetActivity::loop() {
     ++animFrame_;
     if (heartFrames_ > 0) --heartFrames_;
     if (filterFrames_ > 0) --filterFrames_;
+    if (cleanFrames_ > 0) --cleanFrames_;
+    if (pufferPuffFrames_ > 0) {
+      --pufferPuffFrames_;
+      if (pufferPuffFrames_ == 0) pufferCooldown_ = 8;
+    } else if (pufferCooldown_ > 0) {
+      --pufferCooldown_;
+    }
     if (celebrateFrames_ > 0) {
       --celebrateFrames_;
       if (celebrateFrames_ == 0) fullCleanOnce_ = true;

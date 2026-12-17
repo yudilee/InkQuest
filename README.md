@@ -24,6 +24,9 @@
 | Growth-Stage Sprite Sheet (8 species × Egg → Elder × 2 frames) | Live Tank at Rank 8 |
 | :---: | :---: |
 | <img src="docs/screenshots/fishpet_growth_stages.png" width="420" alt="Growth-stage sprite art sheet" /> | <img src="docs/screenshots/fishpet_tank_rank8.png" width="230" alt="Live aquarium with community and scenery at rank 8" /> |
+| Decor, Crew, Toolbar & Floating-Heart Icons | Hardscape, Plants & Puffed Pufferfish Stages |
+| :---: | :---: |
+| <img src="docs/screenshots/fishpet_decor_icons.png" width="300" alt="Redrawn decor, algae crew, toolbar and heart icons" /> | <img src="docs/screenshots/fishpet_scenery_puffer.png" width="420" alt="Hardscape, swaying plants and bloated pufferfish stages" /> |
 
 ### Offline-First RSS Reader
 | Feeds & Unread Badges | Articles List | Paginated Article Reader |
@@ -42,11 +45,12 @@
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
 - **7-Tool Toolbar:** Feed, Clean, Filter, Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
-- **Fixed-Species Growth:** Choose one of four starter species once; it never morphs into another species. Care grows it through **Egg → Fry → Juvenile → Adult → Elder** with dedicated 1-bit stage art (detail, fins, markings, 2-frame motion, idle body bob), size-aware movement, and growth/rank celebration sparkles.
+- **Fixed-Species Growth:** Choose one of four starter species once; it never morphs into another species. Care grows it through **Egg → Fry → Juvenile → Adult → Elder** with dedicated 1-bit line-art stage sprites generated from source sheets in `assets/fishpet/` (detail, fins, markings, 2-frame motion, body bob), size-aware movement, and growth/rank celebration sparkles.
 - **Tank Ranks & Community:** Ranks 1–8 now add fixed-species community groups and richer scenery. Ranks 2–5 unlock the Guppy, Molly, Pufferfish, and Catfish; rank 6 adds a **Neon Tetra school of three**; rank 7 adds a **Corydoras pair**; rank 8 adds a **Betta** (skipped if your main fish is already a Betta). Ranks 2–8 also unlock the Castle/Chest milestones plus Anubias Nana, Amazon Sword, Java Fern, Dwarf Hairgrass, Hornwort, Cryptocoryne, a driftwood arch, dragon stone, and a slate cave over the existing Vallisneria, Rotala, Java Moss, and shrimp/snail crew.
-- **Species Behavior:** Neon Tetras swim as a tight mid-water school sharing direction and formation; Corydoras school along the sand and periodically rise together to the surface, then settle back down; the Betta is strictly solitary (one per tank) with a flaring display pose. Other species get distinct depth bands, speeds, and idle drift.
+- **Species Behavior:** Neon Tetras swim as a tight mid-water school sharing direction and formation; Corydoras school along the sand and periodically rise together to the surface, then settle back down; the Betta is strictly solitary (one per tank) with a flaring display pose. Other species get distinct depth bands, speeds, and idle drift. Pufferfish periodically or reactively bloat into dedicated puffed sprites.
+- **Aquarium Effects & Scenery:** Four-phase water shimmer, staggered two-frame plant sway, chest bubbles, Clean sparkle cleanup, a six-bubble Filter sweep, and a floating Play heart add life without changing the care model. Sleep clears transient effects. New source-sheet art redraws the skyline plants (9 species), driftwood arch, dragon stone, slate cave, castle/chest, shrimp/snail crew, 28×28 toolbar icons, and floating heart.
 - **Read-to-Earn:** Reading EPUB, XTC, or VN books awards `+2 Care`; effective tools award `+1 XP` per tool with a 30-minute cooldown and an 8-XP daily cap. Live and offline decay/sickness use one shared time model, with next-growth/next-rank and tool-XP progress shown in the tank.
-- **Device-Profile Polish:** Run-length-blitted 2× sprite art for all eight species (Neon Tetras and Corydoras use smaller species-specific grids), `FAST_REFRESH` animation with a `HALF_REFRESH` pass on first frame/clean/pause/every 20 fast updates, adaptive cadence (`900ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, adaptive input polling (`80ms` active, `250ms` paused/sleeping), and sleep-screen modes `OFF → Static → 30m → 1h` (the old 15m choice is retired). The sleep screen uses the same community roster/scenery renderer and never writes state on timer wakes.
+- **Device-Profile Polish:** Run-length-blitted packed-mask 1-bit line-art sprites and scenery at native 1× display size for all eight species (12–66 px wide across fish stages; Neon Tetras and Corydoras use smaller species-specific sizes), redrawn 28×28 toolbar icons, `FAST_REFRESH` animation with a `HALF_REFRESH` pass on first frame/clean/pause/every 20 fast updates, adaptive cadence (`900ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, adaptive input polling (`80ms` active, `250ms` paused/sleeping), and sleep-screen modes `OFF → Static → 30m → 1h` (the old 15m choice is retired). The sleep screen uses the same community roster/scenery renderer and never writes state on timer wakes.
 - **Save Safety:** New `FSH3` save format with in-place `FSH2` migration (`FSH2` stage maps to a fixed species; old Egg/Fry saves ask once for a species), 60s debounced writes plus milestone/exit/pause saves, and no state writes on sleep-screen timer wake.
 
 ### Offline-First RSS Reader & Web Feed Manager
@@ -60,7 +64,7 @@
 
 ## Differences from Original CrossInk (`v2.0.0`)
 
-- Built-in **Lexend Deca** bitmaps were removed from flash (~512 KB freed, leaving ~577 KB free in the OTA partition), and the default reader font was set to **Bitter**.
+- Built-in **Lexend Deca** bitmaps were removed from flash (~512 KB freed, leaving ~523 KB free in the OTA partition), and the default reader font was set to **Bitter**.
 - **Lexend Deca** `.cpfont` files (`sizes 8–20`, all 4 styles) can be placed in `/fonts/Lexend Deca/` on your SD card and selected in Reader Settings.
 - See [CHANGELOG.md](CHANGELOG.md) for the complete list of additions and changes.
 
@@ -77,6 +81,20 @@ pio run -e default
 # Build desktop simulator
 pio run -e simulator
 ```
+
+### Regenerating Fish Tank sprites and scenery
+
+The 1-bit source-sheet pipeline uses Pillow, NumPy, and SciPy (`pip install -r scripts/requirements.txt`):
+
+```bash
+python3 scripts/gen_fish_sprites.py --previews
+# Headers are generated byte-packed; run clang-format on them after regeneration.
+PATH=/path/to/clang-format-21:$PATH ./bin/clang-format-fix -g
+```
+
+Source sheets live in `assets/fishpet/` and generated headers are
+`FishPetStageSprites.h`, `FishPetSprites.h`, and `FishPetScenerySprites.h`.
+Preview sheets are written to `docs/screenshots/`.
 
 ## Testing
 

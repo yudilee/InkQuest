@@ -3,10 +3,17 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,976,048` bytes / `577,552` bytes free in OTA partition)  
-**SHA-256:** `8eccf820dd1a9e00382310ae607be6e1820ceddf82f2b9c8e1743244e9b9e9b8`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,018,160` bytes / `535,440` bytes free in OTA partition)  
+**SHA-256:** `0ac5079d13cdac615745f473db35c406dd7852f978b28cb3f1e91f6a38abd7f3`
 
 ---
+
+## Virtual Aquarium — Detailed Line-Art Sprite, Scenery & Effects Upgrade
+
+- **Source-sheet 1-bit art pipeline.** Seven source sheets in `assets/fishpet/` are converted by `scripts/gen_fish_sprites.py` into byte-packed outline/fill masks at native 1× display scale: all eight fish species × five stages × two frames, dedicated bloated Pufferfish frames, nine plant species with two-frame sway, driftwood arch, dragon stone, slate cave, redrawn castle/chest, shrimp/snail crew, 28×28 toolbar icons, and a floating heart. Fish are 12–66 px wide across stages (Neon Tetra and Corydoras smaller); the high-resolution source sheets are never embedded in firmware.
+- **Alive-tank polish.** Added four-phase water shimmer, staggered plant sway, chest bubbles, a Clean sparkle pass, a six-bubble Filter sweep, a floating Play heart, and Pufferfish bloat (periodic, proximity-startled, or after Clean/Filter/Play) with dedicated puffed sprites. The Sleep tool now clears all transient effect frames so the tank cannot keep animating care effects while asleep. Active animation cadence remains **900 ms**.
+- **Generator and dependencies.** `scripts/gen_fish_sprites.py` now also uses NumPy and SciPy, added to `scripts/requirements.txt`; regenerated headers must be clang-format cleaned (they are formatted in this release). Preview sheets are `docs/screenshots/fishpet_growth_stages.png`, `fishpet_decor_icons.png`, and `fishpet_scenery_puffer.png`.
+- **Testing.** Host model and community tests, Fish Tank simulator regression, VN simulator smoke, RSS sync simulator, and the root toolchain tests pass. Firmware build: `6,018,160` bytes (`535,440` bytes free in the OTA partition), RAM `75,532 / 327,680` bytes.
 
 ## Virtual Aquarium — Community, Schooling & Scenery Expansion
 

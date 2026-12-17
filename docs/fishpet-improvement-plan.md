@@ -1,17 +1,21 @@
 # Fish Tank / Virtual Aquarium — Gameplay & Device-Profile Plan
 
 **Status:** implemented in this checkout, including the rank 6–8 community,
-schooling/Corydoras/Betta behavior, and plant/hardscape expansion. Save format
-is still `FSH3` (with `FSH2` migration); host model/community tests live in
-`test/fishpet/` and the simulator regression is `scripts/test_fishpet.py`.
+schooling/Corydoras/Betta behavior, plant/hardscape expansion, and the
+source-sheet 1× line-art sprite/scenery upgrade (redrawn fish, plants,
+hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects).
+Save format is still `FSH3` (with `FSH2` migration); host model/community tests
+live in `test/fishpet/` and the simulator regression is
+`scripts/test_fishpet.py`.
 
 **Product rule:** a fish keeps its species for life. Care/reading advances
 growth stages within that species and raises the tank rank for unlocking
 tankmates and decor; it never turns one species into another.
 
-**Scope:** `FishPetActivity`, `FishPetReward.h`, `FishPetSprites.h`, the sleep-screen
-integration in `main.cpp` / `SleepActivity`, and save compatibility for
-`/.crosspoint/fishpet.dat`.
+**Scope:** `FishPetActivity`, `FishPetReward.h`, `FishPetSprites.h`,
+`FishPetScenerySprites.h`, the sleep-screen integration in `main.cpp` /
+`SleepActivity`, the source sheets in `assets/fishpet/`, and save compatibility
+for `/.crosspoint/fishpet.dat`.
 
 **Assumption:** "optimize the device profile" means fitting the feature to the
 X3/X4 target profile: ESP32-C3 (no PSRAM, ~380 KB RAM), 528×792 (X3) and
@@ -162,6 +166,10 @@ turning `stage` into a sequence of different animals:
   fixed-species rule is clear.
 
 ### 3.1.1 Growth-stage art direction (pretty + immediately distinguishable)
+
+> Historical planning note: the first implementation used hand-authored 2×
+> pixel grids. The shipped art now uses source sheets converted to native 1×
+> packed masks; see section 7 item 8 for the current scope and sizes.
 
 The goal is for a player to identify **both species and growth stage** at a
 glance, using 1-bit e-ink art in the same monochrome scene.
@@ -464,25 +472,41 @@ introduced.
    (rank 2), Amazon Sword (3), Java Fern (4), Dwarf Hairgrass (5), Hornwort (6),
    Cryptocoryne (7). New hardscape is a driftwood arch (4), dragon stone (7),
    and a slate cave (8). The interactive tank and sleep screen share all of
-   this through `FishPetScene`.
+   this through `FishPetScene`. The current art is redrawn from source sheets
+   (see item 8), with two-frame plant sway and animated chest bubbles.
 7. **Sleep intervals:** live sleep choices are 30 min and 1 h; 15 minutes is
    retired. New tanks default Sleep Screen OFF, with Static as the first enabled
    mode (OFF→Static→30m→1h). Timer wakes never write state. Live sleep wakes
    render the same community roster; Corydoras surface phase is deterministic
    from wake time.
-8. **Stage art scope:** 8 species (four starters plus Pufferfish, Catfish, Neon
-   Tetra, Corydoras) × 5 growth stages × 2 frames of 1-bit masks with outline
-   and fill layers, stored in flash and drawn with run blits. Existing species
-   gained gill/pectoral accents and a Betta flare frame; Neon Tetras and
-   Corydoras have their own smaller species-specific grids. The generated sheet
-   is `docs/screenshots/fishpet_growth_stages.png` and
-   `scripts/gen_fish_sprites.py` regenerates the header.
+8. **Stage art / scenery scope:** eight species (four starters plus
+   Pufferfish, Catfish, Neon Tetra, Corydoras) × five growth stages × two
+   frames, plus dedicated bloated Pufferfish frames, converted from seven
+   source sheets in `assets/fishpet/` by `scripts/gen_fish_sprites.py` into
+   byte-packed 1-bit outline/fill masks at native 1× display size. Fish are
+   12–66 px wide across stages (Neon Tetra/Corydoras smaller); scenery
+   includes nine drawn plant species (two-frame sway), driftwood arch, dragon
+   stone, slate cave, castle/chest, shrimp/snail crew, 28×28 toolbar icons,
+   and a floating heart. The generator uses Pillow, NumPy, and SciPy (added to
+   `scripts/requirements.txt`); regenerated headers must be clang-format
+   cleaned. Preview sheets are `docs/screenshots/fishpet_growth_stages.png`,
+   `fishpet_decor_icons.png`, and `fishpet_scenery_puffer.png`. High-resolution
+   source sheets are never embedded in firmware.
 9. **Verification:** host tests cover the model, roster progression, Betta
    invariant, formations, and Corydoras cycle (`test/fishpet/`). The simulator
    regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
-   screen, and legacy migration (`scripts/test_fishpet.py`). Flash remains well
-   inside the C3 budget; no full-screen buffer, PSRAM, or heap sprite allocation
-   was added.
+   screen, and legacy migration (`scripts/test_fishpet.py`); the generator
+   reproduces its headers deterministically before the formatting pass. Flash
+   remains well inside the C3 budget (release image 6,018,160 bytes, 535,440
+   bytes free in OTA; RAM 75,532 / 327,680); no full-screen buffer, PSRAM, or
+   heap sprite allocation was added.
 10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
     screens use the same environment renderer, stage sprites, and community
     roster.
+11. **Tank polish / effects:** four-phase water shimmer, staggered two-frame
+    plant sway, chest bubbles, pufferfish bloat with dedicated bloated frames
+    (periodic, proximity-startled, or after Clean/Filter/Play), Clean sparkle
+    pass, six-bubble Filter sweep, and a floating Play heart. The Sleep tool
+    clears transient effect frames (`cleanFrames_`, `pufferPuffFrames_`, and
+    puffer cooldown). Active animation cadence remains the designed **900 ms**;
+    all transient effects remain outside the save format.

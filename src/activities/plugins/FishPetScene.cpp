@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "FishPetScenerySprites.h"
 #include "FishPetSprites.h"
 #include "FishPetStageSprites.h"
 #include "fontIds.h"
@@ -10,147 +11,6 @@
 namespace fishpet {
 
 namespace {
-void drawRotala(GfxRenderer& renderer, int px, int sandTop, int segs, int sway) {
-  int cx = px;
-  int cy = sandTop - 2;
-  for (int s = 0; s < segs; ++s) {
-    const int nx = px + ((s & 1) ? (sway / 2) : -(sway / 2));
-    const int ny = cy - 14;
-    renderer.drawLine(cx, cy, nx, ny, 2, true);
-    renderer.fillRoundedRect(nx - 9, ny + 3, 8, 4, 2, Color::Black);
-    renderer.fillRoundedRect(nx + 2, ny + 3, 8, 4, 2, Color::Black);
-    cx = nx;
-    cy = ny;
-  }
-}
-
-void drawMoss(GfxRenderer& renderer, int mx, int my, int mw) {
-  renderer.fillRoundedRect(mx, my, mw, 10, 5, Color::Black);
-  for (int sx = mx + 3; sx < mx + mw - 3; sx += 5) {
-    renderer.drawPixel(sx, my + 3, false);
-    renderer.drawPixel(sx + 2, my + 6, false);
-  }
-}
-
-void drawVallisneria(GfxRenderer& renderer, int bx, int sandTop, int bh, int sway) {
-  int cx = bx;
-  int cy = sandTop - 2;
-  for (int seg = 0; seg < bh / 22; ++seg) {
-    const int nx = bx + ((seg & 1) ? sway : -sway / 2);
-    const int ny = cy - 22;
-    renderer.drawLine(cx, cy, nx, ny, 2, true);
-    cx = nx;
-    cy = ny;
-  }
-}
-
-// White-filled leaves with black outlines give the new broad-leaf plants a
-// different silhouette from the existing black line-art Vallisneria/Rotala.
-void drawWhiteLeaf(GfxRenderer& renderer, int x, int y, int w, int h) {
-  if (w < 3 || h < 4) return;
-  const int radius = std::min(std::min(w, h) / 3, 5);
-  renderer.fillRoundedRect(x, y, w, h, radius, Color::White);
-  renderer.drawRoundedRect(x, y, w, h, 1, radius, true);
-  renderer.drawLine(x + w / 2, y + 3, x + w / 2, y + h - 3, 1, true);
-}
-
-void drawWhiteLeafPlant(GfxRenderer& renderer, int cx, int baseY, int leafW, int leafH, int count, int spread,
-                        int heightStep, int sway) {
-  for (int i = 0; i < count; ++i) {
-    const int offset = (i - (count - 1) / 2) * spread;
-    const int lx = cx + offset - leafW / 2 + (((i & 1) ? sway : -sway) / 3);
-    const int ly = baseY - leafH - (i % 3) * heightStep + (std::abs(offset) / 3);
-    renderer.drawLine(cx + offset / 3, baseY, lx + leafW / 2, ly + leafH - 2, 1, true);
-    drawWhiteLeaf(renderer, lx, ly, leafW, leafH);
-  }
-}
-
-void drawOutlinedBlade(GfxRenderer& renderer, int bx, int by, int mx, int my, int tx, int ty) {
-  renderer.drawLine(bx, by, mx, my, 5, true);
-  renderer.drawLine(mx, my, tx, ty, 3, true);
-  renderer.drawLine(bx, by, mx, my, 3, false);
-  renderer.drawLine(mx, my, tx, ty, 1, false);
-  renderer.drawLine(bx, by, mx, my, 1, true);
-}
-
-void drawAmazonSword(GfxRenderer& renderer, int cx, int baseY, int sway) {
-  const int s = sway / 2;
-  drawOutlinedBlade(renderer, cx - 6, baseY, cx - 26 - s, baseY - 78, cx - 58 - s, baseY - 132);
-  drawOutlinedBlade(renderer, cx - 2, baseY, cx - 10 + s, baseY - 94, cx - 22 + s, baseY - 174);
-  drawOutlinedBlade(renderer, cx + 2, baseY, cx + 6 - s, baseY - 100, cx + 14 - s, baseY - 184);
-  drawOutlinedBlade(renderer, cx + 5, baseY, cx + 28 + s, baseY - 72, cx + 58 + s, baseY - 136);
-  drawOutlinedBlade(renderer, cx + 1, baseY, cx + 16 - s, baseY - 52, cx + 38 - s, baseY - 96);
-}
-
-void drawHairgrassClump(GfxRenderer& renderer, int cx, int baseY, int sway, int blades) {
-  for (int i = 0; i < blades; ++i) {
-    const int off = ((i * 13 + 7) % 41) - 20;
-    const int h = 9 + ((i * 7 + 3) % 14);
-    const int tipOff = (((i & 1) ? sway : -sway) / 2) + ((i * 5) % 5) - 2;
-    renderer.drawLine(cx + off, baseY, cx + off + tipOff, baseY - h, 1, true);
-  }
-}
-
-void drawHornwortCluster(GfxRenderer& renderer, int cx, int topY, int sway) {
-  for (int i = 0; i < 3; ++i) {
-    const int stemX = cx + (i - 1) * 8;
-    const int len = 28 + ((i * 13 + 7) % 30);
-    int prevX = stemX;
-    int prevY = topY + 4;
-    for (int t = 0; t < len; t += 8) {
-      const int px = stemX + (((t / 8) & 1) ? sway / 2 : -sway / 2) + ((t * 3) % 5) - 2;
-      const int py = topY + 6 + t;
-      renderer.drawLine(prevX, prevY, px, py, 1, true);
-      renderer.fillRoundedRect(px - 3, py - 1, 2, 3, 1, Color::Black);
-      renderer.fillRoundedRect(px + 1, py, 2, 3, 1, Color::Black);
-      renderer.fillRoundedRect(px - 1, py - 4, 2, 2, 1, Color::Black);
-      prevX = px;
-      prevY = py;
-    }
-  }
-}
-
-void drawRock(GfxRenderer& renderer, int x, int y, int w, int h, int radius) {
-  renderer.fillRoundedRect(x, y, w, h, radius, Color::White);
-  renderer.drawRoundedRect(x, y, w, h, 1, radius, true);
-}
-
-void drawDriftwoodArch(GfxRenderer& renderer, int bx, int baseY) {
-  renderer.drawLine(bx, baseY, bx + 24, baseY - 48, 6, true);
-  renderer.drawLine(bx + 24, baseY - 48, bx + 54, baseY - 84, 6, true);
-  renderer.drawLine(bx + 54, baseY - 84, bx + 100, baseY - 94, 5, true);
-  renderer.drawLine(bx + 100, baseY - 94, bx + 136, baseY - 78, 4, true);
-  renderer.drawLine(bx + 38, baseY - 64, bx + 27, baseY - 108, 3, true);
-  renderer.drawLine(bx + 38, baseY - 64, bx + 62, baseY - 110, 3, true);
-  renderer.drawLine(bx + 84, baseY - 88, bx + 96, baseY - 116, 2, true);
-  renderer.drawLine(bx - 12, baseY, bx + 10, baseY - 10, 4, true);
-  renderer.drawLine(bx + 2, baseY, bx + 22, baseY - 6, 3, true);
-  // Pale grain marks so the dark wood reads as driftwood.
-  renderer.drawLine(bx + 5, baseY - 14, bx + 14, baseY - 31, 1, false);
-  renderer.drawLine(bx + 28, baseY - 50, bx + 39, baseY - 70, 1, false);
-  renderer.drawLine(bx + 58, baseY - 87, bx + 86, baseY - 93, 1, false);
-  renderer.drawLine(bx + 104, baseY - 92, bx + 127, baseY - 80, 1, false);
-}
-
-void drawDragonStone(GfxRenderer& renderer, int x, int baseY) {
-  drawRock(renderer, x, baseY - 24, 26, 24, 2);
-  drawRock(renderer, x + 18, baseY - 34, 28, 34, 2);
-  drawRock(renderer, x + 43, baseY - 22, 24, 22, 2);
-  drawRock(renderer, x + 10, baseY - 12, 18, 12, 1);
-  renderer.drawLine(x + 25, baseY - 30, x + 38, baseY - 14, 1, true);
-  renderer.drawLine(x + 9, baseY - 20, x + 16, baseY - 10, 1, true);
-  renderer.drawLine(x + 48, baseY - 17, x + 58, baseY - 8, 1, true);
-}
-
-void drawSlateCave(GfxRenderer& renderer, int x, int baseY) {
-  drawRock(renderer, x, baseY - 18, 78, 20, 3);
-  drawRock(renderer, x + 6, baseY - 34, 66, 20, 3);
-  drawRock(renderer, x + 18, baseY - 46, 42, 16, 4);
-  renderer.fillRoundedRect(x + 24, baseY - 22, 32, 22, 11, Color::Black);
-  renderer.drawLine(x + 60, baseY - 30, x + 66, baseY - 22, 1, true);
-  renderer.drawLine(x + 14, baseY - 28, x + 20, baseY - 22, 1, true);
-}
-
 void drawGlassSmudges(GfxRenderer& renderer, const AquariumLayout& layout, uint8_t algae) {
   if (algae <= 50) return;
   const int smudges = (static_cast<int>(algae) - 45) / 5;
@@ -161,6 +21,13 @@ void drawGlassSmudges(GfxRenderer& renderer, const AquariumLayout& layout, uint8
     renderer.drawPixel(ax + 3, ay + 2, true);
   }
 }
+
+void drawOutlinedBubble(GfxRenderer& renderer, int x, int y, int diameter) {
+  renderer.fillRoundedRect(x, y, diameter, diameter, diameter / 2, Color::Black);
+  if (diameter >= 6) {
+    renderer.fillRoundedRect(x + 2, y + 2, diameter - 4, diameter - 4, (diameter - 4) / 2, Color::White);
+  }
+}
 }  // namespace
 
 void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout, const PetState& pet, uint8_t rank,
@@ -169,8 +36,6 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
   const int tankY = layout.tankY;
   const int tankW = layout.tankW;
   const int tankH = layout.tankH;
-  const int innerX = layout.innerX;
-  const int innerW = layout.innerW;
   const int waterTop = layout.waterTop;
   const int sandTop = layout.sandTop;
 
@@ -188,11 +53,14 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
   }
   drawGlassSmudges(renderer, layout, pet.algae);
 
-  // Water surface wave.
+  // 4-phase undulating water surface wave.
+  static constexpr int kWaveOffset[4] = {0, 2, 0, -2};
   for (int x = tankX + 12; x < tankX + tankW - 20; x += 20) {
-    const int wy = waterTop + (((x / 20 + animFrame) & 1) ? 2 : 0);
-    renderer.drawLine(x, wy, x + 10, wy + (((animFrame & 1) == 0) ? 2 : -2), 1, true);
-    renderer.drawLine(x + 10, wy + (((animFrame & 1) == 0) ? 2 : -2), x + 18, wy, 1, true);
+    const int phase = ((x / 20) + animFrame) & 3;
+    const int wy = waterTop + kWaveOffset[phase];
+    const int midY = waterTop + kWaveOffset[(phase + 1) & 3];
+    renderer.drawLine(x, wy, x + 10, midY, 1, true);
+    renderer.drawLine(x + 10, midY, x + 18, wy, 1, true);
   }
 
   // Textured sandy seabed.
@@ -206,80 +74,140 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
   }
 
   // Hardscape unlocked by rank: driftwood arch (4), dragon stone (7), and
-  // the final slate cave (8). Kept behind the plants so roots overlap them.
-  if (rank >= 4) drawDriftwoodArch(renderer, tankX + 84, sandTop - 2);
-  if (rank >= 7) drawDragonStone(renderer, tankX + 36, sandTop - 2);
-  if (rank >= 8) drawSlateCave(renderer, tankX + tankW * 37 / 100, sandTop - 2);
-
-  // Plants: tall Vallisneria, bushy Rotala, and Java Moss cushions.
-  const int sway = (animFrame & 1) ? 4 : -4;
-  for (int b = 0; b < 3; ++b) {
-    const int bx = tankX + 24 + b * 11;
-    const int bh = 110 + (b % 2) * 35;
-    drawVallisneria(renderer, bx, sandTop, bh, sway);
+  // the final slate cave (8). Kept behind plants and fish.
+  const int driftwoodX = tankX + 86;
+  const int driftwoodY = sandTop - fishart::kDriftwoodArch.height + 2;
+  if (rank >= 4) {
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kDriftwoodArch, driftwoodX, driftwoodY, 1, false);
   }
-  drawRotala(renderer, tankX + 76, sandTop, 6, sway);
-  drawRotala(renderer, tankX + tankW - 104, sandTop, 5, sway);
-  drawMoss(renderer, tankX + 102, sandTop - 8, 32);
-  drawMoss(renderer, tankX + tankW - 88, sandTop - 8, 30);
+  if (rank >= 7) {
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kDragonStone, tankX + 24,
+                                      sandTop - fishart::kDragonStone.height + 3, 1, false);
+  }
+  if (rank >= 8) {
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kSlateCave, tankX + tankW * 38 / 100,
+                                      sandTop - fishart::kSlateCave.height + 3, 1, false);
+  }
 
-  // New plant species are layered behind the fish and spread across ranks:
-  // Anubias (2), Amazon Sword (3), Java Fern (4), Hornwort (6), and
-  // Cryptocoryne (7). Dwarf Hairgrass (5) is drawn as foreground cover.
-  if (rank >= 2) drawWhiteLeafPlant(renderer, tankX + tankW * 26 / 100, sandTop - 2, 10, 19, 3, 9, 3, sway);
-  if (rank >= 3) drawAmazonSword(renderer, tankX + tankW * 58 / 100, sandTop - 2, sway);
-  if (rank >= 4) drawWhiteLeafPlant(renderer, tankX + 142, sandTop - 64, 6, 15, 4, 5, 2, sway);
+  // Staggered 2-frame plant sway phases so plants undulate organically.
+  const int swayA = animFrame & 1;
+  const int swayB = (animFrame + 1) & 1;
+
+  // Base plants (Rank 1+): Vallisneria, Rotala, and Java Moss cushions.
+  const auto& val = fishart::kPlantVallisneria[swayA];
+  fishart::drawOutlinedPackedSprite(renderer, val, tankX + 10, sandTop - val.height + 3, 1, false);
+
+  const auto& rotLeft = fishart::kPlantRotala[swayB];
+  fishart::drawOutlinedPackedSprite(renderer, rotLeft, tankX + 82, sandTop - rotLeft.height + 2, 1, false);
+
+  const auto& rotRight = fishart::kPlantRotala[swayA];
+  fishart::drawOutlinedPackedSprite(renderer, rotRight, tankX + tankW - 126, sandTop - rotRight.height + 2, 1, false);
+
+  fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantJavaMoss, tankX + 126,
+                                    sandTop - fishart::kPlantJavaMoss.height + 3, 1, false);
+  fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantJavaMoss, tankX + tankW - 92,
+                                    sandTop - fishart::kPlantJavaMoss.height + 3, 1, true);
+
+  // Rank-unlocked plants layered over hardscape:
+  // Anubias (2), Amazon Sword (3), Java Fern on driftwood (4), Hornwort (6),
+  // and Cryptocoryne (7).
+  if (rank >= 2) {
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantAnubias, tankX + tankW * 24 / 100,
+                                      sandTop - fishart::kPlantAnubias.height + 2, 1, false);
+  }
+  if (rank >= 3) {
+    const auto& sword = fishart::kPlantAmazonSword[swayA];
+    fishart::drawOutlinedPackedSprite(renderer, sword, tankX + tankW * 43 / 100, sandTop - sword.height + 2, 1, false);
+  }
+  if (rank >= 4) {
+    const auto& fern = fishart::kPlantJavaFern[swayB];
+    fishart::drawOutlinedPackedSprite(renderer, fern, driftwoodX + 46,
+                                      sandTop - fishart::kDriftwoodArch.height + 20 - fern.height / 2, 1, false);
+  }
   if (rank >= 6) {
-    drawHornwortCluster(renderer, tankX + tankW * 30 / 100, waterTop, sway);
-    drawHornwortCluster(renderer, tankX + tankW * 66 / 100, waterTop, sway);
+    const auto& hornL = fishart::kPlantHornwort[swayA];
+    const auto& hornR = fishart::kPlantHornwort[swayB];
+    fishart::drawOutlinedPackedSprite(renderer, hornL, tankX + tankW * 27 / 100, waterTop + 1, 1, false);
+    fishart::drawOutlinedPackedSprite(renderer, hornR, tankX + tankW * 64 / 100, waterTop + 1, 1, false);
   }
-  if (rank >= 7) drawWhiteLeafPlant(renderer, tankX + tankW * 42 / 100, sandTop - 2, 7, 24, 4, 6, 4, sway);
+  if (rank >= 7) {
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantCrypt, tankX + tankW * 43 / 100,
+                                      sandTop - fishart::kPlantCrypt.height + 2, 1, false);
+  }
 
   // Decor milestones: Castle at Rank 2, Treasure Chest at Rank 3, and both
-  // at Rank 4+. Filter no longer cycles decor.
+  // at Rank 4+.
   const bool castleVisible = (rank == 2) || (rank >= 4);
   const bool chestVisible = (rank >= 3);
-  const int castleX = tankX + tankW - 76;
+  const int castleX = tankX + tankW - fishart::kCastle.width - 14;
   if (castleVisible) {
-    fishart::drawSpriteRuns(renderer, fishart::kCastle, 18, castleX, sandTop - 52, 3, false, true);
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kCastle, castleX, sandTop - fishart::kCastle.height + 4, 1,
+                                      false);
   }
   if (chestVisible) {
-    const int chestX = tankX + tankW - 148;
+    const int chestX = castleX - fishart::kChest.width - 28;
     const bool nearChest = (std::abs(mainFishX - chestX) < 60) && (mainFishY > sandTop - 100);
-    fishart::drawSpriteRuns(renderer, nearChest ? fishart::kChestOpen : fishart::kChest, 16, chestX, sandTop - 22, 2,
-                            false, true);
+    const fishart::OutlinedPackedSprite& chest = nearChest ? fishart::kChestOpen : fishart::kChest;
+    const int chestY = sandTop - chest.height + 2;
+    fishart::drawOutlinedPackedSprite(renderer, chest, chestX, chestY, 1, false);
+    if (nearChest) {
+      // Rising treasure bubbles when the fish opens the chest.
+      for (int b = 0; b < 3; ++b) {
+        const int lift = ((animFrame * 14 + b * 19) % 44) + 6;
+        const int bx = chestX + 12 + b * 7 + (((animFrame + b) & 1) ? 2 : -2);
+        const int by = std::max(waterTop + 10, chestY - lift);
+        drawOutlinedBubble(renderer, bx, by, (b == 1) ? 7 : 5);
+      }
+    }
   }
 
-  // Dwarf Hairgrass is foreground cover along the sand.
+  // Dwarf Hairgrass foreground tufts along the sand.
   if (rank >= 5) {
-    drawHairgrassClump(renderer, tankX + tankW * 34 / 100, sandTop - 1, sway, 16);
-    drawHairgrassClump(renderer, tankX + tankW * 50 / 100, sandTop - 1, sway, 18);
-    drawHairgrassClump(renderer, tankX + tankW * 64 / 100, sandTop - 1, sway, 16);
+    const int hgY = sandTop - fishart::kPlantHairgrass.height + 2;
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantHairgrass, tankX + tankW * 31 / 100, hgY, 1, false);
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantHairgrass, tankX + tankW * 49 / 100, hgY, 1, true);
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPlantHairgrass, tankX + tankW * 63 / 100, hgY, 1, false);
   }
 
   // Algae crew (shrimp and snail). The snail climbs the castle wall when near it.
-  fishart::drawSpriteRuns(renderer, fishart::kShrimp0, 14, crew.shrimpX, sandTop - 16, 2, crew.shrimpVx < 0, true);
-  const int castleBase = castleX - 24;
-  const int snailY =
-      (castleVisible && crew.snailX > castleBase) ? (sandTop - 32 - ((animFrame & 2) ? 8 : 0)) : (sandTop - 16);
-  fishart::drawSpriteRuns(renderer, fishart::kSnail0, 14, crew.snailX, snailY, 2, crew.snailVx < 0, true);
+  const fishart::OutlinedPackedSprite& shrimp = fishart::kShrimp[animFrame & 1];
+  fishart::drawOutlinedPackedSprite(renderer, shrimp, crew.shrimpX, sandTop - shrimp.height + 2, 1, crew.shrimpVx < 0);
+  const fishart::OutlinedPackedSprite& snail = fishart::kSnail[animFrame & 1];
+  const int castleBase = castleX - snail.width;
+  const int snailY = (castleVisible && crew.snailX > castleBase)
+                         ? (sandTop - snail.height - 16 - ((animFrame & 2) ? 8 : 0))
+                         : (sandTop - snail.height + 2);
+  fishart::drawOutlinedPackedSprite(renderer, snail, crew.snailX, snailY, 1, crew.snailVx < 0);
 
   // Waste spots.
   for (int w = 0; w < pet.waste; ++w) {
-    fishart::drawSpriteRuns(renderer, fishart::kPoop, 8, tankX + 135 + w * 48, sandTop - 14, 2, false, true);
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kPoop, tankX + 135 + w * 48,
+                                      sandTop - fishart::kPoop.height + 2, 1, false);
   }
 }
 
-void drawTankFish(GfxRenderer& renderer, const PetState& pet, uint8_t species, int x, int y, int vx, int frame) {
+void drawTankFish(GfxRenderer& renderer, const PetState& pet, uint8_t species, int x, int y, int vx, int frame,
+                  bool puffed) {
   const uint8_t growth = (pet.growth < GrowthCount) ? pet.growth : Egg;
-  // A one-pixel body bob (two display pixels at the 2x sprite grid) gives the
-  // idle two-frame art a little life without a third bitmap.
-  const int bob = (frame & 1) ? -1 : 0;
-  fishart::drawStageSprite(renderer, species, growth, static_cast<uint8_t>(frame & 1), x, y + bob, 2, vx < 0);
+  if (growth == Egg) {
+    // Gentle nestle wiggle on the sand without changing vertical resting line.
+    const int wiggle = (frame & 1) ? 1 : -1;
+    fishart::drawStageSprite(renderer, species, growth, static_cast<uint8_t>(frame & 1), x + wiggle, y, 1, false);
+    return;
+  }
+  // 4-phase sinusoidal swim bob, staggered by species so fish don't bob in lockstep.
+  static constexpr int kSwimBob[4] = {-2, 0, 2, 0};
+  const int bob = kSwimBob[(frame + species) & 3];
+  const uint8_t animFr = static_cast<uint8_t>(frame & 1);
+  if (puffed && species == Pufferfish) {
+    fishart::drawPufferPuffedSprite(renderer, growth, animFr, x, y + bob, 1, vx < 0);
+    return;
+  }
+  fishart::drawStageSprite(renderer, species, growth, animFr, x, y + bob, 1, vx < 0);
 }
 
 void drawTankFishGroup(GfxRenderer& renderer, const PetState& pet, uint8_t species, uint8_t count, GroupKind kind,
-                       int leaderX, int leaderY, int vx, int frame, const AquariumLayout& layout) {
+                       int leaderX, int leaderY, int vx, int frame, const AquariumLayout& layout, bool pufferPuffed) {
   if (count == 0) return;
   const uint8_t growth = (pet.growth < GrowthCount) ? pet.growth : Egg;
   const int spriteW = fishart::stageDisplayWidth(species, growth);
@@ -287,14 +215,29 @@ void drawTankFishGroup(GfxRenderer& renderer, const PetState& pet, uint8_t speci
   const int maxX = std::max(layout.tankX + 6, layout.tankX + layout.tankW - 6 - spriteW);
   const int maxY = std::max(layout.waterTop + 4, layout.sandTop - 2 - spriteH);
   const bool facingLeft = vx < 0;
+  const bool puffedHere = pufferPuffed && (species == Pufferfish);
   const int draws = std::max(1, static_cast<int>(count));
+  static constexpr int kDriftX[4] = {-2, 0, 2, 0};
+  static constexpr int kDriftY[4] = {0, 2, 0, -2};
   for (int member = draws - 1; member >= 0; --member) {
     int dx = 0;
     int dy = 0;
     groupFormationOffset(kind, static_cast<uint8_t>(member), facingLeft, dx, dy);
-    const int mx = (std::max(layout.tankX + 6, std::min(maxX, leaderX + dx)));
-    const int my = (std::max(layout.waterTop + 4, std::min(maxY, leaderY + dy)));
-    drawTankFish(renderer, pet, species, mx, my, vx, frame + member);
+    if (member > 0) {
+      dx += kDriftX[(frame + member * 2) & 3];
+      dy += kDriftY[(frame + member) & 3];
+    }
+    int mx = std::max(layout.tankX + 6, std::min(maxX, leaderX + dx));
+    int my = std::max(layout.waterTop + 4, std::min(maxY, leaderY + dy));
+    if (puffedHere && growth > Egg) {
+      const fishart::StageSprite& puffed =
+          fishart::pufferPuffedSprite(growth, static_cast<uint8_t>((frame + member) & 1));
+      const int extraX = std::max(0, (static_cast<int>(puffed.width) - spriteW) / 2);
+      const int extraY = std::max(0, (static_cast<int>(puffed.height) - spriteH) / 2);
+      mx = std::max(layout.tankX + 7 + extraX, std::min(maxX - extraX, mx));
+      my = std::max(layout.waterTop + 5 + extraY, std::min(maxY - extraY, my));
+    }
+    drawTankFish(renderer, pet, species, mx, my, vx, frame + member, puffedHere);
   }
 }
 
