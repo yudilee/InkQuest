@@ -1,8 +1,9 @@
 # Fish Tank / Virtual Aquarium — Gameplay & Device-Profile Plan
 
-**Status:** implemented in this checkout. Save format is now `FSH3` (with
-`FSH2` migration); host model tests live in `test/fishpet/` and the simulator
-regression is `scripts/test_fishpet.py`.
+**Status:** implemented in this checkout, including the rank 6–8 community,
+schooling/Corydoras/Betta behavior, and plant/hardscape expansion. Save format
+is still `FSH3` (with `FSH2` migration); host model/community tests live in
+`test/fishpet/` and the simulator regression is `scripts/test_fishpet.py`.
 
 **Product rule:** a fish keeps its species for life. Care/reading advances
 growth stages within that species and raises the tank rank for unlocking
@@ -432,28 +433,56 @@ introduced.
 
 1. **Fixed-species growth:** growth thresholds remain care 5/25/65/120
    (Egg→Fry→Juvenile→Adult→Elder); age fallback only reaches Juvenile. Tank
-   ranks stay 2–5 at care 25/65/120/200.
+   ranks now run 1–8 at care 25/65/120/200/240/320/420. Rank is derived from
+   care, so existing saves gain the new ranks without a format migration.
 2. **Starter species:** a new tank chooses once from Goldfish/Guppy/Betta/Molly;
    the chosen species is fixed for the fish's life. Tankmates are independent
-   fixed species.
+   fixed-species community groups. Neon Tetra and Corydoras are tankmate species
+   only, not new starters.
 3. **Old saves without a species:** `FSH2` stage 2–5 maps to
    Goldfish/Guppy/Betta/Molly; old Egg/Fry saves prompt once for a species. Old
    `FSH2` timing modes map 15m/30m→30m and 1h→1h; old free-running frame is
-   ignored.
+   ignored. FSH3 keeps species IDs 6–7 and seenRank up to 8, clamped on load.
 4. **Tool XP:** each effective care tool awards +1 XP, once per 30 minutes per
    tool, with an 8-XP daily cap. Reading remains +2 care per session. The
    5-minute idle clean streak is removed. Growth/rank earned while reading is
    announced on the next tank open via persisted seen-growth/seen-rank state.
-5. **Decor:** Filter no longer cycles decor. Rank 2 unlocks the Castle, rank 3
-   the Chest, rank 4 both, and rank 5 extra plants; rank 2–5 tankmates are
-   Guppy, Molly, Pufferfish, and Catfish.
-6. **Sleep intervals:** live sleep choices are 30 min and 1 h; 15 minutes is
+5. **Community roster and behavior:** the roster is built from rank as fixed
+   groups: rank 2 Guppy, 3 Molly, 4 Pufferfish, 5 Catfish, 6 **Neon Tetra ×3**,
+   7 **Corydoras ×2**, 8 **Betta**. The rank-8 Betta is skipped when the main
+   fish is already a Betta, enforcing one Betta per tank; roster sync also
+   repairs any duplicate. Schools share a leader/formation so all members move
+   together. Neon Tetras prefer mid-water and dart as a tight three-fish school.
+   Corydoras crawl along the sand as a pair and, once per minute counted from
+   group birth, all rise for a 4-second ascent, hold at the surface for 6
+   seconds, and descend for 4 seconds before returning to the sand. Bettas are
+   solitary patrol fish with an enlarged flare frame. Every species has its own
+   depth band and speed profile (`FishPetCommunity`).
+6. **Scenery:** Filter no longer cycles decor. Castle is visible at rank 2,
+   Chest from rank 3, both from rank 4; the old rank-5 extra plant block is
+   replaced by the new plant progression. New plants unlock as Anubias Nana
+   (rank 2), Amazon Sword (3), Java Fern (4), Dwarf Hairgrass (5), Hornwort (6),
+   Cryptocoryne (7). New hardscape is a driftwood arch (4), dragon stone (7),
+   and a slate cave (8). The interactive tank and sleep screen share all of
+   this through `FishPetScene`.
+7. **Sleep intervals:** live sleep choices are 30 min and 1 h; 15 minutes is
    retired. New tanks default Sleep Screen OFF, with Static as the first enabled
-   mode (OFF→Static→30m→1h). Timer wakes never write state.
-7. **Stage art scope:** 6 species (four starters plus Pufferfish/Catfish
-   tankmates) × 5 growth stages × 2 frames of 1-bit masks with outline and fill
-   layers, stored in flash and drawn with run blits. The generated sheet is
-   `docs/screenshots/fishpet_growth_stages.png` and
+   mode (OFF→Static→30m→1h). Timer wakes never write state. Live sleep wakes
+   render the same community roster; Corydoras surface phase is deterministic
+   from wake time.
+8. **Stage art scope:** 8 species (four starters plus Pufferfish, Catfish, Neon
+   Tetra, Corydoras) × 5 growth stages × 2 frames of 1-bit masks with outline
+   and fill layers, stored in flash and drawn with run blits. Existing species
+   gained gill/pectoral accents and a Betta flare frame; Neon Tetras and
+   Corydoras have their own smaller species-specific grids. The generated sheet
+   is `docs/screenshots/fishpet_growth_stages.png` and
    `scripts/gen_fish_sprites.py` regenerates the header.
-8. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
-   screens use the same environment renderer and stage sprites.
+9. **Verification:** host tests cover the model, roster progression, Betta
+   invariant, formations, and Corydoras cycle (`test/fishpet/`). The simulator
+   regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
+   screen, and legacy migration (`scripts/test_fishpet.py`). Flash remains well
+   inside the C3 budget; no full-screen buffer, PSRAM, or heap sprite allocation
+   was added.
+10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
+    screens use the same environment renderer, stage sprites, and community
+    roster.

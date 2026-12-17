@@ -3,10 +3,19 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,968,944` bytes / `584,656` bytes free in OTA partition)  
-**SHA-256:** `6137cf808cd213c49d06fc3a9874c5d9a85fdd7388d54990073faadd8c297a32`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`5,976,048` bytes / `577,552` bytes free in OTA partition)  
+**SHA-256:** `8eccf820dd1a9e00382310ae607be6e1820ceddf82f2b9c8e1743244e9b9e9b8`
 
 ---
+
+## Virtual Aquarium — Community, Schooling & Scenery Expansion
+
+- **Ranks 6–8 and new fish species.** Tank ranks now extend to 8 at care thresholds 25/65/120/200/240/320/420 (rank is derived from care, so no save migration). Rank 6 adds a fixed **Neon Tetra school of three**, rank 7 adds a **Corydoras pair**, and rank 8 adds a **Betta tankmate** (plus the slate cave) only when the main fish is not already a Betta. The starter chooser remains Goldfish/Guppy/Betta/Molly; tankmates are independent fixed-species groups, never evolution.
+- **Species behavior.** `FishPetCommunity` builds the rank roster and drives per-species depth bands and speeds. Neon Tetra schools share one leader/formation and dart through mid-water; Corydoras crawl the sand as a pair and, once per minute from group birth, rise together to the surface for a few seconds and return; Betta is hard-capped at one per tank, keeps a solitary patrol, and uses an enlarged flare frame. The Betta invariant is enforced in roster construction (and roster sync repairs duplicates), so a second Betta is never drawn or saved.
+- **Art refresh.** All eight species now have five-stage 1-bit sprites. Existing fish gained gill/pectoral accents and a Betta flare frame; Neon Tetra and Corydoras have slimmer/full-bodied species-specific grids and animation. Every fish gets a subtle one-pixel idle body bob. The regenerated sheet is `docs/screenshots/fishpet_growth_stages.png`.
+- **More plants and hardscape.** Rank-based scenery now adds Anubias Nana (rank 2), Amazon Sword (3), Java Fern on a driftwood arch (4), Dwarf Hairgrass (5), Hornwort (6), Cryptocoryne and dragon stone (7), and a slate cave (8), alongside the existing Castle/Chest milestones, Vallisneria, Rotala, Java Moss, and shrimp/snail crew. Live tank and sleep screen share the same `FishPetScene` rendering; live sleep wakes also render the community roster without writing state.
+- **Progression UI.** When growth is maxed, the info line now shows `Rank · XP / next rank threshold · Next unlock` through rank 8 (`Next: Neon Tetra`, `Next: Corydoras`, `Next: Betta`/`Slate Cave`, then `Tank complete`); rank-unlock messages announce new schools and the one-Betta rule. FSH3 keeps new species IDs 6–7 and clamps seenRank to 8; `fishpet.dat` remains 64 bytes.
+- **Testing.** Added `test/fishpet/test_fishpet_community.cpp` covering roster progression, species profiles, Betta invariant, school formations, and the Corydoras surface cycle. `scripts/test_fishpet.py` now renders ranks 1–8, checks rank 6–8 unlock saves, and tests high-rank sleep screens. Firmware build: `5,976,048` bytes, `577,552` bytes free in the OTA partition, RAM `75,532 / 327,680` bytes.
 
 ## Virtual Aquarium — Fixed-Species Growth Revamp
 
@@ -87,7 +96,7 @@
 ## Removed or Changed from Original CrossInk (`v2.0.0`)
 
 - **Built-in `Lexend Deca` Font Removed from Firmware Flash (~512 KB freed):**
-  - Removed the compiled-in `lexenddeca_10/12/14/16` bitmap tables from `src/main.cpp` (raising free OTA flash from ~90 KB to ~602 KB).
+  - Removed the compiled-in `lexenddeca_10/12/14/16` bitmap tables from `src/main.cpp` (raising free OTA flash from ~90 KB to ~577 KB).
   - Changed the default `fontFamily` in `CrossPointSettings.h` from `LEXENDDECA` to `BITTER` (built-in fallback for `LEXENDDECA_*_FONT_ID` also maps to Bitter if no SD font is installed).
   - Prepared SD-card `.cpfont` files (`sizes 8, 9, 10, 12, 14, 16, 18, 20`, all 4 styles) in `releases/sdcard_fonts/fonts/Lexend Deca/` so users can copy `/fonts/Lexend Deca/` onto their SD card and select **Lexend Deca** in Reader Settings.
 - **Home Menu Entries:**

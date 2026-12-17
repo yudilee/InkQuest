@@ -35,6 +35,13 @@ static void testNamesAndTiers() {
   CHECK(rankForCare(65) == 3);
   CHECK(rankForCare(120) == 4);
   CHECK(rankForCare(200) == 5);
+  CHECK(rankForCare(239) == 5);
+  CHECK(rankForCare(240) == 6);
+  CHECK(rankForCare(319) == 6);
+  CHECK(rankForCare(320) == 7);
+  CHECK(rankForCare(419) == 7);
+  CHECK(rankForCare(420) == 8);
+  CHECK(rankForCare(1000) == 8);
   CHECK(growthFor(0, 0) == Egg);
   CHECK(growthFor(5, 0) == Fry);
   CHECK(growthFor(25, 0) == Juvenile);
@@ -50,8 +57,16 @@ static void testNamesAndTiers() {
   CHECK(nextGrowthXp(Elder) == 0);
   CHECK(nextRankXp(1) == 25);
   CHECK(nextRankXp(4) == 200);
+  CHECK(nextRankXp(5) == 240);
+  CHECK(nextRankXp(6) == 320);
+  CHECK(nextRankXp(7) == 420);
+  CHECK(nextRankXp(8) == 0);
   CHECK(std::strcmp(tankmateNameForRank(2), "Guppy") == 0);
   CHECK(tankmateSpeciesForRank(5) == Catfish);
+  CHECK(std::strcmp(tankmateNameForRank(6), "Neon Tetra") == 0);
+  CHECK(tankmateSpeciesForRank(7) == Corydoras);
+  CHECK(std::strcmp(speciesName(NeonTetra), "Neon Tetra") == 0);
+  CHECK(std::strcmp(speciesName(Corydoras), "Corydoras") == 0);
 }
 
 static void testGrowthAndSpeciesInvariant() {
@@ -284,6 +299,30 @@ static void testSerializationAndMigration() {
   CHECK(out.lastSavedSec == 1800000123ULL);
   CHECK(out.toolXpDay == 20833);
   for (int i = 0; i < kToolXpToolCount; ++i) CHECK(out.toolLastXpSec[i] == 1700000000U + i);
+
+  // Expanded species/rank range: FSH3 keeps the new species IDs and seenRank
+  // up to kMaxTankRank (8), clamps corrupt higher seenRank bytes and rejects
+  // an out-of-range species byte.
+  PetState high;
+  high.species = NeonTetra;
+  high.growth = Elder;
+  high.seenGrowth = Elder;
+  high.seenRank = kMaxTankRank;
+  high.carePoints = 420;
+  high.sleepMode = SleepStatic;
+  high.lastSavedSec = 1800000222ULL;
+  uint8_t highBuf[kPersistedStateSize];
+  CHECK(serializePetState(high, highBuf, sizeof(highBuf)) == kPersistedStateSize);
+  PetState highOut;
+  CHECK(deserializePetState(highBuf, sizeof(highBuf), highOut));
+  CHECK(highOut.species == NeonTetra && highOut.seenRank == kMaxTankRank);
+  CHECK(rankForCare(highOut.carePoints) == kMaxTankRank);
+  highBuf[15] = 250;
+  CHECK(deserializePetState(highBuf, sizeof(highBuf), highOut));
+  CHECK(highOut.seenRank == kMaxTankRank);
+  highBuf[4] = SpeciesUnset;
+  CHECK(deserializePetState(highBuf, sizeof(highBuf), highOut));
+  CHECK(!hasSpecies(highOut));
 
   // Legacy FSH2: stage 2 maps to Goldfish/Juvenile, stage 5 to Molly/Elder,
   // and old live intervals 15m/30m collapse to 30m while 1h stays 1h.

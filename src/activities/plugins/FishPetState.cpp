@@ -16,7 +16,8 @@ constexpr uint16_t kPersistedLastSavedOffset = 24;
 constexpr uint16_t kPersistedToolXpDayOffset = 32;
 constexpr uint16_t kPersistedToolLastXpOffset = 36;
 
-const char* const kSpeciesNames[SpeciesCount] = {"Goldfish", "Guppy", "Betta", "Molly", "Pufferfish", "Catfish"};
+const char* const kSpeciesNames[SpeciesCount] = {"Goldfish",   "Guppy",   "Betta",      "Molly",
+                                                 "Pufferfish", "Catfish", "Neon Tetra", "Corydoras"};
 const char* const kGrowthNames[GrowthCount] = {"Egg", "Fry", "Juvenile", "Adult", "Elder"};
 const char* const kToolNames[ToolCount] = {"Feed", "Clean", "Filter", "Medicine", "Play", "Light", "Sleep"};
 
@@ -49,7 +50,7 @@ bool deserializeV3(const uint8_t* data, size_t len, PetState& out) {
   if (out.seenGrowth > out.growth) out.seenGrowth = out.growth;
   out.seenRank = data[15];
   if (out.seenRank < 1) out.seenRank = 1;
-  if (out.seenRank > 5) out.seenRank = 5;
+  if (out.seenRank > kMaxTankRank) out.seenRank = kMaxTankRank;
   out.hunger = std::min<uint8_t>(data[6], 100);
   out.algae = std::min<uint8_t>(data[7], 100);
   out.happy = std::min<uint8_t>(data[8], 100);
@@ -178,7 +179,10 @@ uint8_t rankForCare(uint32_t carePoints) {
   if (carePoints < 65) return 2;
   if (carePoints < 120) return 3;
   if (carePoints < 200) return 4;
-  return 5;
+  if (carePoints < 240) return 5;
+  if (carePoints < 320) return 6;
+  if (carePoints < 420) return 7;
+  return kMaxTankRank;
 }
 
 uint8_t growthFor(uint32_t carePoints, uint32_t ageMinutes) {
@@ -219,6 +223,12 @@ uint32_t nextRankXp(uint8_t rank) {
       return 120;
     case 4:
       return 200;
+    case 5:
+      return 240;
+    case 6:
+      return 320;
+    case 7:
+      return 420;
     default:
       return 0;
   }
@@ -234,6 +244,12 @@ const char* tankmateNameForRank(uint8_t rank) {
       return "Pufferfish";
     case 5:
       return "Catfish";
+    case 6:
+      return "Neon Tetra";
+    case 7:
+      return "Corydoras";
+    case 8:
+      return "Betta";
     default:
       return "";
   }
@@ -249,6 +265,12 @@ uint8_t tankmateSpeciesForRank(uint8_t rank) {
       return Pufferfish;
     case 5:
       return Catfish;
+    case 6:
+      return NeonTetra;
+    case 7:
+      return Corydoras;
+    case 8:
+      return Betta;
     default:
       return SpeciesUnset;
   }

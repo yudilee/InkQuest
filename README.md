@@ -3,7 +3,7 @@
 **InkQuest** is a custom **CrossInk `v2.0.0`** firmware fork for the **Xteink X3 & X4** (ESP32-C3) e-ink readers. It keeps all original CrossInk reading features (EPUB, XTC, TXT, OPDS, KOReader Sync, WebDAV, Plugins) while adding:
 
 1. **Visual Novel & Interactive Fiction Engine (`.vnpack` v1 & v2)** — Ren'Py & ChoiceScript games on e-ink
-2. **E-Ink Virtual Aquarium (`Fish Tank`)** — Read-to-Earn Tamagotchi with Fixed-Species Growth & Live Sleep Screen
+2. **E-Ink Virtual Aquarium (`Fish Tank`)** — Read-to-Earn Tamagotchi with Fixed-Species Growth, a Schooling Community & Live Sleep Screen
 3. **Offline-First RSS Reader & Web Feed Manager** — Wi-Fi sync & auto-disconnect, full-text fetch, and `/rss` web editor
 
 ---
@@ -21,9 +21,9 @@
 | <img src="docs/screenshots/vn_scene.png" width="240" alt="Ren'Py VN Scene" /> | <img src="docs/screenshots/vn_save_slots.png" width="240" alt="12-Slot Save/Load" /> | <img src="docs/screenshots/vn_stats.png" width="240" alt="ChoiceScript Stats" /> |
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
-| Growth-Stage Sprite Sheet (6 species × Egg → Elder × 2 frames) |
-| :---: |
-| <img src="docs/screenshots/fishpet_growth_stages.png" width="420" alt="Growth-stage sprite art sheet" /> |
+| Growth-Stage Sprite Sheet (8 species × Egg → Elder × 2 frames) | Live Tank at Rank 8 |
+| :---: | :---: |
+| <img src="docs/screenshots/fishpet_growth_stages.png" width="420" alt="Growth-stage sprite art sheet" /> | <img src="docs/screenshots/fishpet_tank_rank8.png" width="230" alt="Live aquarium with community and scenery at rank 8" /> |
 
 ### Offline-First RSS Reader
 | Feeds & Unread Badges | Articles List | Paginated Article Reader |
@@ -42,10 +42,11 @@
 
 ### E-Ink Virtual Aquarium (`Fish Tank`)
 - **7-Tool Toolbar:** Feed, Clean, Filter, Medicine, Play (pearl toy), Tank Light, and Sleep Screen.
-- **Fixed-Species Growth:** Choose one of four starter species once; it never morphs into another species. Care grows it through **Egg → Fry → Juvenile → Adult → Elder** with dedicated 1-bit stage art (detail, fins, markings, 2-frame motion), size-aware movement, and growth/rank celebration sparkles.
-- **Tank Ranks & Decor:** Rank 1–5 unlocks fixed-species tankmates (Guppy, Molly, Pufferfish, Catfish) and decor milestones (Castle at rank 2, Chest at rank 3, both at rank 4, extra plants at rank 5), plus the shrimp/snail algae crew and Vallisneria, Rotala & Java Moss.
-- **Read-to-Earn:** Reading EPUB, XTC, or VN books awards `+2 Care`; effective tools award `+1 XP` per tool with a 30-minute cooldown and an 8-XP daily cap. Live and offline decay/sickness use one shared time model, with next-growth and tool-XP progress shown in the tank.
-- **Device-Profile Polish:** Run-length-blitted 2× sprite art (no per-pixel fish drawing), `FAST_REFRESH` animation with a `HALF_REFRESH` pass on first frame/clean/pause/every 20 fast updates, adaptive cadence (`900ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, adaptive input polling (`80ms` active, `250ms` paused/sleeping), and sleep-screen modes `OFF → Static → 30m → 1h` (the old 15m choice is retired).
+- **Fixed-Species Growth:** Choose one of four starter species once; it never morphs into another species. Care grows it through **Egg → Fry → Juvenile → Adult → Elder** with dedicated 1-bit stage art (detail, fins, markings, 2-frame motion, idle body bob), size-aware movement, and growth/rank celebration sparkles.
+- **Tank Ranks & Community:** Ranks 1–8 now add fixed-species community groups and richer scenery. Ranks 2–5 unlock the Guppy, Molly, Pufferfish, and Catfish; rank 6 adds a **Neon Tetra school of three**; rank 7 adds a **Corydoras pair**; rank 8 adds a **Betta** (skipped if your main fish is already a Betta). Ranks 2–8 also unlock the Castle/Chest milestones plus Anubias Nana, Amazon Sword, Java Fern, Dwarf Hairgrass, Hornwort, Cryptocoryne, a driftwood arch, dragon stone, and a slate cave over the existing Vallisneria, Rotala, Java Moss, and shrimp/snail crew.
+- **Species Behavior:** Neon Tetras swim as a tight mid-water school sharing direction and formation; Corydoras school along the sand and periodically rise together to the surface, then settle back down; the Betta is strictly solitary (one per tank) with a flaring display pose. Other species get distinct depth bands, speeds, and idle drift.
+- **Read-to-Earn:** Reading EPUB, XTC, or VN books awards `+2 Care`; effective tools award `+1 XP` per tool with a 30-minute cooldown and an 8-XP daily cap. Live and offline decay/sickness use one shared time model, with next-growth/next-rank and tool-XP progress shown in the tank.
+- **Device-Profile Polish:** Run-length-blitted 2× sprite art for all eight species (Neon Tetras and Corydoras use smaller species-specific grids), `FAST_REFRESH` animation with a `HALF_REFRESH` pass on first frame/clean/pause/every 20 fast updates, adaptive cadence (`900ms` active → `4s` idle → `10s` sleeping), `20s` auto-pause, adaptive input polling (`80ms` active, `250ms` paused/sleeping), and sleep-screen modes `OFF → Static → 30m → 1h` (the old 15m choice is retired). The sleep screen uses the same community roster/scenery renderer and never writes state on timer wakes.
 - **Save Safety:** New `FSH3` save format with in-place `FSH2` migration (`FSH2` stage maps to a fixed species; old Egg/Fry saves ask once for a species), 60s debounced writes plus milestone/exit/pause saves, and no state writes on sleep-screen timer wake.
 
 ### Offline-First RSS Reader & Web Feed Manager
@@ -59,7 +60,7 @@
 
 ## Differences from Original CrossInk (`v2.0.0`)
 
-- Built-in **Lexend Deca** bitmaps were removed from flash (~512 KB freed, leaving ~602 KB free in the OTA partition), and the default reader font was set to **Bitter**.
+- Built-in **Lexend Deca** bitmaps were removed from flash (~512 KB freed, leaving ~577 KB free in the OTA partition), and the default reader font was set to **Bitter**.
 - **Lexend Deca** `.cpfont` files (`sizes 8–20`, all 4 styles) can be placed in `/fonts/Lexend Deca/` on your SD card and selected in Reader Settings.
 - See [CHANGELOG.md](CHANGELOG.md) for the complete list of additions and changes.
 

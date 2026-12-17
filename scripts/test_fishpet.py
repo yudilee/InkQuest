@@ -3,8 +3,10 @@
 
 Covers the fresh-tank species chooser, tool XP/cooldown, FSH2 -> FSH3 legacy
 migration (including the old Egg/Fry chooser), and rendering at every growth
-stage with the rank-based tankmates. Unlike the old 28-byte save the new format
-is self-describing (FSH3) and never transforms one species into another.
+stage with ranks 1-8 community groups (Neon Tetra school, Corydoras school,
+solo Betta). It also verifies rank 6-8 unlock saves and high-rank sleep screens.
+Unlike the old 28-byte save the current format is self-describing (FSH3) and
+never transforms one species into another.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ MAGIC2 = b"FSH2"
 MAGIC3 = b"FSH3"
 STATE_SIZE3 = 64
 STATE_SIZE2 = 28
-SPECIES = ["Goldfish", "Guppy", "Betta", "Molly", "Pufferfish", "Catfish"]
+SPECIES = ["Goldfish", "Guppy", "Betta", "Molly", "Pufferfish", "Catfish", "Neon Tetra", "Corydoras"]
 GROWTH = ["Egg", "Fry", "Juvenile", "Adult", "Elder"]
 
 ENTER_SCRIPT = "1200:DOWN;1500:DOWN;1800:ENTER;2600:ENTER;3400:ENTER;3900:ENTER;5000:BACK;6000:QUIT"
@@ -231,9 +233,14 @@ def case_render_matrix(program: Path):
         (3, 3, 65, "Molly/Adult"),
         (3, 4, 120, "Molly/Elder rank 4"),
         (0, 4, 200, "Goldfish/Elder rank 5"),
+        (0, 4, 240, "Goldfish/Elder rank 6 Neon school"),
+        (1, 4, 320, "Guppy/Elder rank 7 Corydoras school"),
+        (2, 4, 420, "Betta/Elder rank 8 - no second Betta"),
+        (0, 4, 420, "Goldfish/Elder rank 8 Betta + cave"),
     ]
     for species, growth, care, label in matrix:
-        rank = 1 if care < 25 else 2 if care < 65 else 3 if care < 120 else 4 if care < 200 else 5
+        rank = (1 if care < 25 else 2 if care < 65 else 3 if care < 120 else 4 if care < 200 else 5 if care < 240
+                else 6 if care < 320 else 7 if care < 420 else 8)
         save = build_fsh3(species=species, growth=growth, seen_growth=growth, seen_rank=rank,
                           hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=0,
                           feed_tally=0, tool_xp_today=0, age=0, care=care, last_saved=now)
@@ -244,22 +251,50 @@ def case_render_matrix(program: Path):
         st = parse_fsh3(out)
         if st["species"] != species or st["growth"] != growth:
             raise AssertionError(f"render {label}: state changed to {st}")
-    print("  render matrix: all main species, Egg..Elder, and rank 2-5 tankmates OK")
+    print("  render matrix: all main species, Egg..Elder, and ranks 1-8 community groups OK")
+
+
+def case_rank_unlock_announcements(program: Path):
+    now = int(time.time())
+    cases = [
+        (0, 240, 5, 6, "Goldfish rank 5 -> 6 Neon Tetra school"),
+        (0, 320, 6, 7, "Goldfish rank 6 -> 7 Corydoras school"),
+        (2, 420, 7, 8, "Betta rank 7 -> 8 kept solitary"),
+        (0, 420, 7, 8, "Goldfish rank 7 -> 8 Betta + slate cave"),
+    ]
+    for species, care, seen_rank, expected_rank, label in cases:
+        save = build_fsh3(species=species, growth=4, seen_growth=4, seen_rank=seen_rank,
+                          hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=0,
+                          feed_tally=0, tool_xp_today=0, age=0, care=care, last_saved=now)
+        proc, out = run_case(program, RENDER_SCRIPT, seeded_save=save)
+        require_success(proc, f"rank unlock {label}")
+        if out is None:
+            raise AssertionError(f"rank unlock {label}: save disappeared")
+        st = parse_fsh3(out)
+        if st["seen_rank"] != expected_rank or st["species"] != species:
+            raise AssertionError(f"rank unlock {label}: expected seen_rank {expected_rank}, got {st}")
+    print("  rank unlock announcements: ranks 6-8 detected, saved, and rendered without changing species")
 
 
 def case_sleep_screen(program: Path):
     now = int(time.time())
-    for sleep_mode, label in ((1, "Static"), (2, "30m live")):
-        save = build_fsh3(species=0, growth=3, seen_growth=3, seen_rank=3,
-                          hunger=80, algae=12, happy=85, sick=0, waste=0, sleep_mode=sleep_mode,
-                          feed_tally=0, tool_xp_today=0, age=10, care=65, last_saved=now)
+    sleep_cases = [
+        (1, 65, 3, "Static rank 3"),
+        (2, 65, 3, "30m live rank 3"),
+        (1, 320, 7, "Static rank 7 with new plants"),
+        (2, 420, 8, "30m live rank 8 with new community"),
+    ]
+    for sleep_mode, care, seen_rank, label in sleep_cases:
+        save = build_fsh3(species=0, growth=4 if care >= 120 else 3, seen_growth=4 if care >= 120 else 3,
+                          seen_rank=seen_rank, hunger=80, algae=12, happy=85, sick=0, waste=0,
+                          sleep_mode=sleep_mode, feed_tally=0, tool_xp_today=0, age=10, care=care, last_saved=now)
         proc, out = run_case(program, "900:SLEEP;3500:ENTER", seeded_save=save, after_wake="2200:QUIT")
         require_success(proc, f"sleep screen {label}")
         if "Entering activity: Sleep" not in proc.stdout:
             raise AssertionError(f"sleep screen {label}: Sleep activity was not entered\n{proc.stdout[-2000:]}")
         if out != save:
             raise AssertionError(f"sleep screen {label}: timer/sleep rendering wrote fishpet.dat")
-    print("  sleep screen: Static and 30m live render without writing state OK")
+    print("  sleep screen: Static and 30m live at ranks 3/7/8 render without writing state OK")
 
 
 def main() -> int:
@@ -276,6 +311,7 @@ def main() -> int:
     case_legacy_migration(args.program)
     case_legacy_chooser(args.program)
     case_render_matrix(args.program)
+    case_rank_unlock_announcements(args.program)
     case_sleep_screen(args.program)
     print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools and save OK")
     return 0

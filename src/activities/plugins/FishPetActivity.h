@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 
+#include "FishPetCommunity.h"
 #include "FishPetLayout.h"
 #include "FishPetState.h"
 #include "activities/Activity.h"
@@ -35,29 +36,25 @@ class FishPetActivity final : public Activity {
   bool lightOn_ = true;
   bool sleeping_ = false;
 
-  // Main fish + companion fish (unlocked by tank rank).
+  // Main fish. Tankmates are fixed-species community groups (singles,
+  // schools, or a bottom-schooling group) unlocked by tank rank.
+  struct GroupRuntime {
+    uint8_t species = fishpet::SpeciesUnset;
+    uint8_t count = 0;
+    fishpet::GroupKind kind = fishpet::GroupKind::Single;
+    int x = 0;
+    int y = 0;
+    int vx = 0;
+    int vy = 0;
+    unsigned long bornMs = 0;
+  };
+
   int fishX_ = 170;
   int fishY_ = 260;
   int fishVx_ = 10;
   int fishVy_ = 4;
-
-  int fish2X_ = 300;  // Guppy, rank 2
-  int fish2Y_ = 210;
-  int fish2Vx_ = -8;
-  int fish2Vy_ = 3;
-
-  int fish3X_ = 230;  // Molly, rank 3
-  int fish3Y_ = 360;
-  int fish3Vx_ = 7;
-  int fish3Vy_ = -3;
-
-  int fish4X_ = 140;  // Pufferfish, rank 4
-  int fish4Y_ = 310;
-  int fish4Vx_ = 6;
-  int fish4Vy_ = 2;
-
-  int fish5X_ = 200;  // Catfish, rank 5 (bottom dweller)
-  int fish5Vx_ = -5;
+  GroupRuntime groups_[fishpet::kMaxGroups];
+  uint8_t groupCount_ = 0;
 
   int shrimpX_ = 110;
   int shrimpVx_ = 5;
@@ -92,6 +89,11 @@ class FishPetActivity final : public Activity {
   void initActorsForLayout();
   void clampActorsToLayout();
   void updateActors();
+  void initCommunity();
+  void syncCommunityToRoster();
+  void initGroup(GroupRuntime& group, const fishpet::RosterGroup& rosterGroup, uint8_t slot,
+                 const fishpet::AquariumLayout& layout, unsigned long nowMs);
+  void updateCommunity(const fishpet::AquariumLayout& layout, unsigned long nowMs, bool awake);
   void activateTool(int idx);
   std::string toolStatusWithXp(const fishpet::ToolResult& result) const;
   void drawBar(int x, int y, int w, const char* label, uint8_t val) const;

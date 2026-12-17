@@ -11,6 +11,7 @@ constexpr uint32_t kToolCooldownSec = 30UL * 60UL;
 constexpr uint8_t kDailyToolXpCap = 8;
 constexpr uint8_t kToolXpToolCount = 5;  // Feed, Clean, Filter, Medicine, Play
 constexpr uint8_t kStarterSpeciesCount = 4;
+constexpr uint8_t kMaxTankRank = 8;
 
 enum Species : uint8_t {
   Goldfish = 0,
@@ -19,7 +20,9 @@ enum Species : uint8_t {
   Molly = 3,
   Pufferfish = 4,
   Catfish = 5,
-  SpeciesCount = 6,
+  NeonTetra = 6,
+  Corydoras = 7,
+  SpeciesCount = 8,
   SpeciesUnset = 0xFF,
 };
 

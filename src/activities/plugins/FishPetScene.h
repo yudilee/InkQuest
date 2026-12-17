@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+#include "FishPetCommunity.h"
 #include "FishPetLayout.h"
 #include "FishPetState.h"
 
@@ -21,6 +22,11 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
                              int animFrame, bool lightOn, const AquariumCrew& crew, int mainFishX, int mainFishY);
 
 void drawTankFish(GfxRenderer& renderer, const PetState& pet, uint8_t species, int x, int y, int vx, int frame);
+
+// Draw a singleton/school at its leader position. Followers use the group
+// formation behind the leader so a school moves as one tight unit.
+void drawTankFishGroup(GfxRenderer& renderer, const PetState& pet, uint8_t species, uint8_t count, GroupKind kind,
+                       int leaderX, int leaderY, int vx, int frame, const AquariumLayout& layout);
 
 void drawTankFooter(GfxRenderer& renderer, const AquariumLayout& layout, const char* text);
 

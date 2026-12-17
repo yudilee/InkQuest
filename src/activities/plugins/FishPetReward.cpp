@@ -8,6 +8,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "FishPetCommunity.h"
 #include "FishPetLayout.h"
 #include "FishPetScene.h"
 #include "FishPetStageSprites.h"
@@ -91,8 +92,8 @@ uint8_t renderSleepScreen(GfxRenderer& renderer) {
   }
   const uint8_t rank = rankForCare(state.carePoints);
   const uint8_t growth = (state.growth < GrowthCount) ? state.growth : Egg;
-  const int displayW = fishart::stageDisplayWidth(growth);
-  const int displayH = fishart::stageDisplayHeight(growth);
+  const int displayW = fishart::stageDisplayWidth(state.species, growth);
+  const int displayH = fishart::stageDisplayHeight(state.species, growth);
 
   const int W = renderer.getScreenWidth();
   const int H = renderer.getScreenHeight();
@@ -140,7 +141,7 @@ uint8_t renderSleepScreen(GfxRenderer& renderer) {
   const bool flip = live && ((frame & 1) != 0);
   if (growth == Egg) {
     // Eggs rest on the sand at the centre.
-    const int ex = tx + tw / 2 - fishart::stageDisplayWidth(growth) / 2;
+    const int ex = tx + tw / 2 - displayW / 2;
     const int ey = sandTop - displayH + 4;
     drawTankFish(renderer, state, state.species, ex, ey, 1, frame);
   } else {
@@ -148,40 +149,51 @@ uint8_t renderSleepScreen(GfxRenderer& renderer) {
   }
 
   if (!live) {
-    renderer.drawText(UI_12_FONT_ID, fx + fishart::stageDisplayWidth(growth) + 4, fy - 24, "Zzz", true,
-                      EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, fx + displayW + 4, fy - 24, "Zzz", true, EpdFontFamily::BOLD);
   } else {
     // Rising bubbles above the main fish.
-    const int bx = fx + (flip ? 6 : fishart::stageDisplayWidth(growth) - 12);
+    const int bx = fx + (flip ? 6 : displayW - 12);
     const int frameI = static_cast<int>(frame);
     renderer.drawRect(bx, fy - 14 - ((frameI * 11) % 24), 7, 7, 1, true);
     renderer.drawRect(bx + 8, fy - 30 - ((frameI * 17) % 24), 5, 5, 1, true);
   }
 
-  // Fixed-species tankmates at the same growth tier.
-  const int rangeStepX = std::max(80, tw - 190);
-  const int minY = waterTop + 18;
-  const int maxY = std::max(minY, sandTop - displayH - 12);
-  auto drawMate = [&](uint8_t species, int seed, int ySeed) {
-    // All tankmates keep the same species forever; only the shared tank
-    // growth stage changes their size.
-    const int mx =
-        tx + 60 + static_cast<int>((static_cast<unsigned>(frame) * 37U + seed) % static_cast<unsigned>(rangeStepX));
-    const int span = std::max(1, maxY - minY);
-    const int my = minY + static_cast<int>((static_cast<unsigned>(frame) * 13U + ySeed) % static_cast<unsigned>(span));
-    const bool mflip = ((frame + (seed / 17)) & 1) != 0;
-    drawTankFish(renderer, state, species, mx, clampRange(my, minY, maxY), mflip ? -1 : 1, frame);
-  };
-  if (rank >= 2) drawMate(Guppy, 90, 0);
-  if (rank >= 3) drawMate(Molly, 40, 20);
-  if (rank >= 4) drawMate(Pufferfish, 120, 50);
-  if (rank >= 5) {
-    // Catfish stays close to the sand.
-    const int cx =
-        tx + 70 +
-        static_cast<int>((static_cast<unsigned>(frame) * 31U + 150U) % static_cast<unsigned>(std::max(80, tw - 180)));
-    drawTankFish(renderer, state, Catfish, cx, std::max(waterTop + 8, sandTop - displayH - 2), (frame & 1) ? -1 : 1,
-                 frame);
+  // Fixed-species community groups at the shared growth tier. The Betta
+  // group is absent from the roster when the main fish is a Betta.
+  const Roster roster = buildRoster(state);
+  for (uint8_t gi = 0; gi < roster.count; ++gi) {
+    const RosterGroup& group = roster.groups[gi];
+    const SpeciesProfile& profile = speciesProfile(group.species);
+    const int gw = fishart::stageDisplayWidth(group.species, growth);
+    const int gh = fishart::stageDisplayHeight(group.species, growth);
+    const int padX = groupHorizontalPadding(group.kind);
+    const int fullMinY = waterTop + 8;
+    const int fullMaxY = std::max(fullMinY, sandTop - gh - 4);
+    const int rangeX = std::max(1, tw - 124 - gw - 2 * padX);
+    const int gx = tx + 60 + padX +
+                   static_cast<int>((static_cast<unsigned>(frame) * 37U + static_cast<unsigned>(gi) * 53U +
+                                     static_cast<unsigned>(group.species) * 17U) %
+                                    static_cast<unsigned>(rangeX));
+    int gy = fullMaxY;
+    if (group.kind == GroupKind::BottomGrazer) {
+      if (live) {
+        const uint32_t cycleElapsed =
+            static_cast<uint32_t>((now * 1000ULL + static_cast<uint64_t>(gi) * 13000ULL) % kCoryCycleMs);
+        const uint8_t depth = coryDepthPercent(cycleElapsed);
+        gy = fullMinY + ((fullMaxY - fullMinY) * static_cast<int>(depth) + 50) / 100;
+      }
+    } else {
+      const int bandMinY = fullMinY + ((fullMaxY - fullMinY) * profile.minDepthPct + 50) / 100;
+      const int bandMaxY = fullMinY + ((fullMaxY - fullMinY) * profile.maxDepthPct + 50) / 100;
+      const int spanY = std::max(1, bandMaxY - bandMinY + 1);
+      gy = bandMinY + static_cast<int>((static_cast<unsigned>(frame) * 13U + static_cast<unsigned>(gi) * 29U +
+                                        static_cast<unsigned>(group.species) * 11U) %
+                                       static_cast<unsigned>(spanY));
+    }
+    gy = clampRange(gy, fullMinY, fullMaxY);
+    const bool gflip = ((frame + gi * 3U + group.species) & 1U) != 0;
+    drawTankFishGroup(renderer, state, group.species, group.count, group.kind, gx, gy, gflip ? -1 : 1,
+                      static_cast<uint8_t>(frame + gi), layout);
   }
 
   char footer[64];

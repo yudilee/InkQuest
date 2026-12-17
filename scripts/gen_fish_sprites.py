@@ -1,18 +1,32 @@
-"""Generate FishPetStageSprites.h (6 species x 5 growth stages x 2 frames).
+"""Generate FishPetStageSprites.h (8 species x 5 growth stages x 2 frames).
 
 Run with an optional preview path:
     python3 scripts/gen_fish_sprites.py src/activities/plugins/FishPetStageSprites.h /tmp/fishpet.png
 
-The checked-in header is clang-format formatted; after regenerating run
-`./bin/clang-format-fix -g` (or format the header with clang-format 21).
+NeonTetra and Corydoras use smaller species-specific stage grids; all other
+species share the standard community grid. The checked-in header is
+clang-format formatted; after regenerating run `./bin/clang-format-fix -g` (or
+format the header with clang-format 21).
 """
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 import numpy as np
 
-SPECIES = ["Goldfish","Guppy","Betta","Molly","Pufferfish","Catfish"]
+SPECIES = ["Goldfish","Guppy","Betta","Molly","Pufferfish","Catfish","NeonTetra","Corydoras"]
 STAGES = [("Egg",12,16),("Fry",12,8),("Juvenile",16,12),("Adult",24,18),("Elder",28,20)]
+STAGE_OVERRIDES = {
+    # Schooling fish are deliberately smaller than the community fish, with
+    # their own grids rather than sharing the Pufferfish/Catfish footprint.
+    "NeonTetra": [(8, 10), (10, 6), (14, 8), (18, 10), (20, 12)],
+    "Corydoras": [(9, 12), (11, 7), (16, 9), (22, 12), (24, 14)],
+}
+
+def stage_dims(species, gi):
+    st, w, h = STAGES[gi]
+    if species in STAGE_OVERRIDES:
+        w, h = STAGE_OVERRIDES[species][gi]
+    return st, w, h
 
 def ellipse_bbox(cx,cy,rx,ry):
     return [int(round(cx-rx)), int(round(cy-ry)), int(round(cx+rx)), int(round(cy+ry))]
@@ -42,7 +56,11 @@ def silhouette(species, stage_idx, frame, w, h):
         cx,cy,rx,ry = w*0.62, h*0.50, w*0.30, h*0.27
     elif species == "Pufferfish":
         cx,cy,rx,ry = w*0.60, h*0.53, w*0.34, h*0.36
-    else:  # Catfish
+    elif species == "NeonTetra":
+        cx,cy,rx,ry = w*0.62, h*0.50, w*0.25, h*0.28
+    elif species == "Corydoras":
+        cx,cy,rx,ry = w*0.60, h*0.53, w*0.29, h*0.30
+    elif species == "Catfish":
         cx,cy,rx,ry = w*0.57, h*0.56, w*0.33, h*0.25
     left = cx - rx
     right = cx + rx
@@ -52,6 +70,7 @@ def silhouette(species, stage_idx, frame, w, h):
     sway = 1 if frame == 1 else 0
     # stage fin scale (fins/tails more elaborate with age)
     fin = [0.0, 0.70, 0.85, 1.0, 1.15][stage_idx]
+    betta_flare = 1 if (species == "Betta" and frame == 1 and stage_idx >= 2) else 0
     if stage_idx == 1:
         # fry: slightly rounder, bigger head ratio
         ry *= 1.12
@@ -90,15 +109,16 @@ def silhouette(species, stage_idx, frame, w, h):
         tail_len = max(1.0, left - 1.0)
         tail_cx = 1.0 + tail_len * 0.5
         tail_rx = tail_len * 0.5
-        tail_ry = min((h - 2.0) * 0.5, ry * (1.68 + 0.12 * fin))
+        tail_ry = min((h - 2.0) * 0.5, ry * (1.68 + 0.12 * fin + 0.10 * betta_flare))
         tail_cy = cy + sway * 0.8
-        d.ellipse(ellipse_bbox(tail_cx, tail_cy, tail_rx, tail_ry), fill=255)
+        tail_rx_eff = tail_rx * (1.0 + 0.10 * betta_flare)
+        d.ellipse(ellipse_bbox(tail_cx, tail_cy, tail_rx_eff, tail_ry), fill=255)
         # Center notch splits the outer edge into two veil lobes.
-        notch = max(0.65, tail_rx * 0.32)
+        notch = max(0.65, tail_rx_eff * 0.32)
         d.ellipse(ellipse_bbox(1.25, tail_cy, notch, max(0.8, tail_ry * 0.23)), fill=0)
-        # dorsal and anal veil fins (short, flowing)
-        d.ellipse(ellipse_bbox(cx - rx * 0.12, top + ry * 0.05 + sway * 0.5, rx * 0.58, ry * (0.34 + 0.12 * fin)), fill=255)
-        d.ellipse(ellipse_bbox(cx - rx * 0.25, bottom - ry * 0.05 + sway * 0.5, rx * 0.46, ry * (0.28 + 0.10 * fin)), fill=255)
+        # dorsal and anal veil fins (short, flowing; expanded on flare frames)
+        d.ellipse(ellipse_bbox(cx - rx * 0.12, top + ry * 0.05 + sway * 0.5, rx * (0.58 + 0.08 * betta_flare), ry * (0.34 + 0.12 * fin + 0.12 * betta_flare)), fill=255)
+        d.ellipse(ellipse_bbox(cx - rx * 0.25, bottom - ry * 0.05 + sway * 0.5, rx * (0.46 + 0.06 * betta_flare), ry * (0.28 + 0.10 * fin + 0.10 * betta_flare)), fill=255)
         # little pectoral silhouette
         d.ellipse(ellipse_bbox(cx + rx * 0.12, cy + ry * 0.32, rx * 0.24, ry * 0.16), fill=255)
     elif species == "Molly":
@@ -124,7 +144,38 @@ def silhouette(species, stage_idx, frame, w, h):
             sx = cx - rx * 0.45 + k * rx * 0.32
             sy = top + ry * 0.10
             poly([(sx - 0.7, sy + 0.4), (sx, sy - 0.7), (sx + 0.7, sy + 0.4)], fill=255)
-    else:  # Catfish
+    elif species == "NeonTetra":
+        # Slim, forked tail with a pointed fork; the school's shared shape.
+        tw = tail_x
+        ty_top = cy - ry * (0.95 + 0.25 * fin) + sway
+        ty_bot = cy + ry * (0.95 + 0.25 * fin) + sway
+        poly([(left + 0.6, cy - ry * 0.28), (tw, ty_top), (tw + 1.0, cy - ry * 0.10), (tw, cy),
+              (tw + 1.0, cy + ry * 0.10), (tw, ty_bot), (left + 0.6, cy + ry * 0.28)])
+        # small triangular dorsal and anal fins
+        poly([(cx - rx * 0.32, top + ry * 0.18), (cx - rx * 0.05, top - ry * (0.30 + 0.16 * fin) + sway),
+              (cx + rx * 0.35, top + ry * 0.18)])
+        poly([(cx - rx * 0.12, bottom - ry * 0.16), (cx - rx * 0.45, bottom + ry * (0.26 + 0.14 * fin)),
+              (cx - rx * 0.72, bottom - ry * 0.10)])
+    elif species == "Corydoras":
+        # Short rounded tail with a bottom-heavy fan.
+        tw = tail_x
+        ty_top = cy - ry * (0.68 + 0.18 * fin) + sway
+        ty_bot = cy + ry * (0.84 + 0.18 * fin) + sway
+        poly([(left + 0.6, cy - ry * 0.30), (tw, ty_top), (tw + 0.6, cy - ry * 0.15),
+              (tw + 0.2, cy + ry * 0.05), (tw + 0.6, cy + ry * 0.35), (tw, ty_bot), (left + 0.6, cy + ry * 0.32)])
+        # low triangular dorsal with a rounded base
+        poly([(cx - rx * 0.40, top + ry * 0.15), (cx - rx * 0.05, top - ry * (0.46 + 0.16 * fin) + sway),
+              (cx + rx * 0.34, top + ry * 0.20)])
+        d.ellipse(ellipse_bbox(cx - rx * 0.10, top + ry * 0.10, rx * 0.24, ry * 0.20), fill=255)
+        # small anal fin
+        poly([(cx - rx * 0.05, bottom - ry * 0.12), (cx - rx * 0.35, bottom + ry * (0.28 + 0.14 * fin)),
+              (cx - rx * 0.68, bottom - ry * 0.08)])
+        # short, fine barbels that stay inside the canvas
+        bx = right - rx * 0.04
+        by = cy + ry * 0.26
+        d.line([(bx - 0.6, by), (right + 1.2, by + ry * 0.30 + sway * 0.25)], fill=255, width=1)
+        d.line([(bx - 0.8, by + 0.6), (right + 0.8, by + ry * 0.70)], fill=255, width=1)
+    elif species == "Catfish":
         # small tail
         poly([(left + 0.5, cy - ry * 0.3), (tail_x, cy - ry * 0.85 + sway), (tail_x, cy + ry * 0.85 + sway), (left + 0.5, cy + ry * 0.3)])
         # small dorsal
@@ -177,13 +228,26 @@ def details(species, stage_idx, frame, w, h, geom, sil):
             # star-ish spots
             for dx,dy in [(-1.2,-1.6),(1.0,-1.0),(-0.6,1.4),(1.2,1.4)]:
                 rect(cx+dx,cy+dy,cx+dx,cy+dy)
-        else:
+        elif species == "NeonTetra":
+            # A dark horizontal neon-tetra band and a tail-base fleck.
+            line([(cx - rx * 0.70, cy - 0.3), (cx + rx * 0.45, cy - 0.3)], 1)
+            rect(cx + rx * 0.30, cy + ry * 0.32, cx + rx * 0.55, cy + ry * 0.32)
+        elif species == "Corydoras":
+            # Armoured corydoras egg: two rows of dark flecks.
+            for dx, dy in [(-0.9, -1.4), (0.7, -0.9), (-0.2, 0.3), (1.0, 0.9), (-1.1, 1.2)]:
+                rect(cx + dx, cy + dy, cx + dx, cy + dy)
+        elif species == "Catfish":
             line([(cx-2.6,cy+2.0),(cx-0.8,cy+2.6),(cx+1.2,cy+2.0),(cx+2.7,cy+2.6)])
         return d
     # body details
-    eye_size = 1 if stage_idx == 1 else 2
-    ex = cx + rx*(0.48 if species != "Catfish" else 0.62)
-    ey = cy - ry*(0.25 if species != "Catfish" else 0.15)
+    if species in ("NeonTetra", "Corydoras"):
+        eye_size = 2 if stage_idx >= 3 else 1
+    else:
+        eye_size = 1 if stage_idx == 1 else 2
+    eye_x_frac = 0.62 if species == "Catfish" else (0.50 if species == "NeonTetra" else 0.44)
+    eye_y_frac = 0.15 if species == "Catfish" else 0.25
+    ex = cx + rx * eye_x_frac
+    ey = cy - ry * eye_y_frac
     exi, eyi = sf(ex), sf(ey)
     # tail pattern and fin rays
     tail_region = (sf(1), sf(top), max(1, sf(left)))
@@ -257,6 +321,36 @@ def details(species, stage_idx, frame, w, h, geom, sil):
         line([(cx-rx*0.45, cy+ry*0.5),(cx+rx*0.35, cy+ry*0.55)],1)
         # tail ray
         line([(left-0.2, cy),(max(1,left-2), cy+sway)],1)
+    elif species == "NeonTetra":
+        # Bold lateral stripe, a second lower stripe, and the tail-base spot.
+        line([(left + 0.7, cy - ry * 0.08), (cx + rx * 0.58, cy - ry * 0.08)], 1)
+        if stage_idx >= 2:
+            line([(left + 1.0, cy + ry * 0.34), (cx - rx * 0.28, cy + ry * 0.34)], 1)
+        rect(left + 0.34, cy + ry * 0.10, left + 1.5, cy + ry * 0.45)
+        # Fork rays and a dorsal ray.
+        line([(left, cy - ry * 0.05), (max(1, left - 2), cy - ry * 0.85 + sway)], 1)
+        line([(left, cy + ry * 0.05), (max(1, left - 2), cy + ry * 0.85 + sway)], 1)
+        line([(cx - rx * 0.20, top + ry * 0.30), (cx - rx * 0.04, top - ry * 0.24 + sway)], 1)
+        if stage_idx >= 2:
+            # fine gill line and tiny pectoral accent
+            line([(cx + rx * 0.28, cy - ry * 0.30), (cx + rx * 0.18, cy + ry * 0.18)], 1)
+            px(cx - rx * 0.10, cy + ry * 0.48, 255)
+    elif species == "Corydoras":
+        # Armoured plate flecks: spotted rather than the Catfish's bars.
+        spots = [(-0.52, -0.25), (-0.18, -0.38), (0.16, -0.22), (0.40, -0.42),
+                 (-0.38, 0.30), (0.02, 0.42), (0.34, 0.28), (-0.05, 0.02)]
+        for dx, dy in spots:
+            if stage_idx >= 2:
+                px(cx + dx * rx, cy + dy * ry, 255)
+        # dark dorsal-base patch
+        line([(cx - rx * 0.28, top + ry * 0.34), (cx + rx * 0.04, top + ry * 0.34)], 1)
+        # tail rays
+        line([(left - 0.1, cy - ry * 0.10), (max(1, left - 2), cy - ry * 0.62 + sway)], 1)
+        line([(left - 0.1, cy + ry * 0.10), (max(1, left - 2), cy + ry * 0.72 + sway)], 1)
+        # barbels are part of the silhouette; add a second lip line here
+        line([(cx + rx * 0.72, cy + ry * 0.34), (cx + rx * 0.93, cy + ry * 0.48)], 1)
+        if stage_idx >= 2:
+            line([(cx + rx * 0.34, cy - ry * 0.32), (cx + rx * 0.22, cy + ry * 0.20)], 1)
     else:  # Catfish
         # two body bands and spots
         for dx in (-0.15, 0.30):
@@ -268,6 +362,10 @@ def details(species, stage_idx, frame, w, h, geom, sil):
         line([(bx-1, by),(right+1.0, by+ry*0.45+sway*0.3)],1)
         line([(bx-1, by+0.6),(right+0.4, by+ry*0.85)],1)
         if stage_idx >= 2: line([(bx-2, by-0.4),(right-0.4, by-ry*0.35)],1)
+    # Extra gill and pectoral accents for the larger community fish.
+    if stage_idx >= 2 and species in ("Goldfish", "Guppy", "Molly", "Pufferfish", "Catfish"):
+        line([(cx + rx * 0.30, cy - ry * 0.30), (cx + rx * 0.19, cy + ry * 0.20)], 1)
+        px(cx - rx * 0.06, cy + ry * 0.48, 255)
     # eye (draw last, black with glint for 2x2)
     if eye_size == 1:
         rect(exi, eyi, exi, eyi, 255)
@@ -275,7 +373,7 @@ def details(species, stage_idx, frame, w, h, geom, sil):
         rect(exi, eyi, exi+1, eyi+1, 255)
         dr.point((exi, eyi), fill=0)  # white glint
     # mouth hint
-    if species != "Catfish":
+    if species not in ("Catfish", "Corydoras"):
         mx=sf(cx+rx*0.82); my=sf(cy+ry*(0.12 if species!="Pufferfish" else 0.25))
         if 0<=mx<w and 0<=my<h:
             dr.point((mx,my), fill=255)
@@ -318,7 +416,8 @@ def make_preview(outpath):
     for si,sp in enumerate(SPECIES):
         for fr in (0,1):
             row=si*2+fr
-            for gi,(st,w,h) in enumerate(STAGES):
+            for gi in range(len(STAGES)):
+                st, w, h = stage_dims(sp, gi)
                 sil, outline = masks(sp,gi,fr,w,h)
                 x0=pad+gi*(cellw+pad)+(cellw-w*scale)//2
                 y0=pad+row*(cellh+labelh+pad)+labelh+(cellh-h*scale)//2
@@ -337,11 +436,11 @@ def cxx_header():
     out = []
     out.append('#pragma once\n')
     out.append('// Generated by scripts/gen_fish_sprites.py. Do not edit by hand.\n')
-    out.append('// 1-bit stage sprites: 6 species x 5 growth stages x 2 animation frames.\n')
+    out.append('// 1-bit stage sprites: 8 species x 5 growth stages x 2 animation frames.\n')
     out.append('#include <GfxRenderer.h>\n')
     out.append('#include <cstdint>\n\n')
     out.append('namespace fishart {\n\n')
-    out.append('inline constexpr int kStageSpeciesCount = 6;\n')
+    out.append('inline constexpr int kStageSpeciesCount = 8;\n')
     out.append('inline constexpr int kStageGrowthCount = 5;\n')
     out.append('inline constexpr int kStageFrameCount = 2;\n\n')
     out.append('struct StageSprite {\n')
@@ -351,7 +450,8 @@ def cxx_header():
     out.append('  uint8_t height;\n')
     out.append('};\n\n')
     for sp in SPECIES:
-        for gi, (st, w, h) in enumerate(STAGES):
+        for gi in range(len(STAGES)):
+            st, w, h = stage_dims(sp, gi)
             for fr in (0, 1):
                 sil, outline = masks(sp, gi, fr, w, h)
                 fillrows = rows_to_ints(sil)
@@ -365,7 +465,8 @@ def cxx_header():
     out.append('inline constexpr StageSprite kStageSprites[kStageSpeciesCount][kStageGrowthCount][kStageFrameCount] = {\n')
     for si, sp in enumerate(SPECIES):
         out.append(f'  {{ // {sp}\n')
-        for gi, (st, w, h) in enumerate(STAGES):
+        for gi in range(len(STAGES)):
+            st, w, h = stage_dims(sp, gi)
             out.append(f'    {{ // {st}\n')
             for fr in (0,1):
                 comma = ',' if fr == 0 else ''
@@ -373,10 +474,24 @@ def cxx_header():
             out.append('    },\n' if gi != len(STAGES)-1 else '    }\n')
         out.append('  },\n' if si != len(SPECIES)-1 else '  }\n')
     out.append('};\n\n')
-    out.append('inline constexpr int kStageDisplayWidth[kStageGrowthCount] = {24, 24, 32, 48, 56};\n')
-    out.append('inline constexpr int kStageDisplayHeight[kStageGrowthCount] = {32, 16, 24, 36, 40};\n\n')
-    out.append('inline int stageDisplayWidth(uint8_t growth) { return kStageDisplayWidth[(growth < kStageGrowthCount) ? growth : 0]; }\n')
-    out.append('inline int stageDisplayHeight(uint8_t growth) { return kStageDisplayHeight[(growth < kStageGrowthCount) ? growth : 0]; }\n\n')
+    out.append('inline constexpr int kStageDisplayWidth[kStageSpeciesCount][kStageGrowthCount] = {\n')
+    for sp in SPECIES:
+        dims = [stage_dims(sp, gi)[1] * 2 for gi in range(len(STAGES))]
+        out.append('    {' + ', '.join(str(v) for v in dims) + '},\n')
+    out.append('};\n')
+    out.append('inline constexpr int kStageDisplayHeight[kStageSpeciesCount][kStageGrowthCount] = {\n')
+    for sp in SPECIES:
+        dims = [stage_dims(sp, gi)[2] * 2 for gi in range(len(STAGES))]
+        out.append('    {' + ', '.join(str(v) for v in dims) + '},\n')
+    out.append('};\n\n')
+    out.append('inline int stageDisplayWidth(uint8_t species, uint8_t growth) {\n')
+    out.append('  if (species >= kStageSpeciesCount) species = 0;\n')
+    out.append('  return kStageDisplayWidth[species][(growth < kStageGrowthCount) ? growth : 0];\n')
+    out.append('}\n')
+    out.append('inline int stageDisplayHeight(uint8_t species, uint8_t growth) {\n')
+    out.append('  if (species >= kStageSpeciesCount) species = 0;\n')
+    out.append('  return kStageDisplayHeight[species][(growth < kStageGrowthCount) ? growth : 0];\n')
+    out.append('}\n\n')
     out.append('inline const StageSprite& stageSprite(uint8_t species, uint8_t growth, uint8_t frame) {\n')
     out.append('  if (species >= kStageSpeciesCount) species = 0;\n')
     out.append('  if (growth >= kStageGrowthCount) growth = 0;\n')

@@ -134,6 +134,8 @@ jobs:
           set -euo pipefail
           g++ -std=c++17 -O1 -Isrc/activities/plugins test/fishpet/test_fishpet_model.cpp src/activities/plugins/FishPetState.cpp -o /tmp/test_fishpet_model
           /tmp/test_fishpet_model
+          g++ -std=c++17 -O1 -Isrc/activities/plugins test/fishpet/test_fishpet_community.cpp src/activities/plugins/FishPetCommunity.cpp src/activities/plugins/FishPetState.cpp -o /tmp/test_fishpet_community
+          /tmp/test_fishpet_community
 
   vn-simulator-smoke:
     runs-on: ubuntu-latest

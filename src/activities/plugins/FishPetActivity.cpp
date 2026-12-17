@@ -112,19 +112,22 @@ void FishPetActivity::onEnter() {
   choosingSpecies_ = !fishpet::hasSpecies(pet_);
   if (choosingSpecies_) speciesChoiceIdx_ = 0;
 
+  const uint8_t beforeGrowth = pet_.growth;
+  const uint8_t beforeRank = fishpet::rankForCare(pet_.carePoints);
   const unsigned long now = millis();
   lastStepAt_ = lastInputAt_ = lastSyncAt_ = lastSaveAt_ = now;
-  syncElapsed(true);
-  if (!choosingSpecies_) {
-    if (pet_.growth > pet_.seenGrowth || fishpet::rankForCare(pet_.carePoints) > pet_.seenRank) {
-      announceIfMilestone(pet_.seenGrowth, pet_.seenRank);
-    }
-    sleeping_ = pet_.sleepMode != fishpet::SleepOff;
-  } else {
-    sleeping_ = false;
-  }
+  syncElapsed(false);
+  sleeping_ = (!choosingSpecies_ && pet_.sleepMode != fishpet::SleepOff);
   lightOn_ = !sleeping_;
   initActorsForLayout();
+  if (!choosingSpecies_) {
+    const uint8_t currentRank = fishpet::rankForCare(pet_.carePoints);
+    const bool appeared = pet_.growth > beforeGrowth || currentRank > beforeRank;
+    const bool unseen = pet_.growth > pet_.seenGrowth || currentRank > pet_.seenRank;
+    if (appeared || unseen) {
+      announceIfMilestone(std::min(beforeGrowth, pet_.seenGrowth), std::min(beforeRank, pet_.seenRank));
+    }
+  }
   fullCleanOnce_ = true;
   requestUpdate(true);
 }
@@ -172,27 +175,34 @@ bool FishPetActivity::syncElapsed(bool notify) {
 
 bool FishPetActivity::announceIfMilestone(uint8_t beforeGrowth, uint8_t beforeRank) {
   const uint8_t newRank = fishpet::rankForCare(pet_.carePoints);
+  const bool mainIsBetta = pet_.species == fishpet::Betta;
   if (pet_.growth > beforeGrowth) {
     std::string msg = "Grew into ";
     msg += fishpet::growthName(pet_.growth);
     msg += "!";
     if (newRank > beforeRank) {
-      const char* mate = fishpet::tankmateNameForRank(newRank);
-      if (mate && mate[0]) {
+      const char* unlock = fishpet::rankUnlockLabel(newRank, mainIsBetta);
+      if (unlock && unlock[0]) {
         msg += " ";
-        msg += mate;
-        msg += " joined!";
+        msg += unlock;
+        msg += (newRank == 8 && mainIsBetta) ? " added!" : " joined!";
       }
     }
     statusMsg_ = msg;
   } else if (newRank > beforeRank) {
-    const char* mate = fishpet::tankmateNameForRank(newRank);
-    if (mate && mate[0]) {
+    const char* unlock = fishpet::rankUnlockLabel(newRank, mainIsBetta);
+    if (unlock && unlock[0]) {
       statusMsg_ = "Rank ";
       statusMsg_ += static_cast<char>('0' + newRank);
       statusMsg_ += "! ";
-      statusMsg_ += mate;
-      statusMsg_ += " joined!";
+      statusMsg_ += unlock;
+      if (newRank == 8 && mainIsBetta) {
+        statusMsg_ += " added!";
+      } else if (newRank == 8) {
+        statusMsg_ += " joined (only one)!";
+      } else {
+        statusMsg_ += " joined!";
+      }
     } else {
       statusMsg_ = "Tank Rank up!";
     }
@@ -205,6 +215,7 @@ bool FishPetActivity::announceIfMilestone(uint8_t beforeGrowth, uint8_t beforeRa
   milestoneSave_ = true;
   pet_.seenGrowth = pet_.growth;
   pet_.seenRank = newRank;
+  syncCommunityToRoster();
   clampActorsToLayout();
   return true;
 }
@@ -235,7 +246,8 @@ void FishPetActivity::selectSpecies(int idx) {
 void FishPetActivity::initActorsForLayout() {
   const fishpet::AquariumLayout layout =
       fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
-  const int dw = fishart::stageDisplayWidth(pet_.growth);
+  const uint8_t mainSpecies = fishpet::hasSpecies(pet_) ? pet_.species : static_cast<uint8_t>(fishpet::Goldfish);
+  const int dw = fishart::stageDisplayWidth(mainSpecies, pet_.growth);
   const int widthSpan = layout.tankW;
   const int heightSpan = layout.sandTop - layout.waterTop;
 
@@ -244,49 +256,109 @@ void FishPetActivity::initActorsForLayout() {
   fishVx_ = 10;
   fishVy_ = 4;
 
-  fish2X_ = layout.tankX + widthSpan * 62 / 100;
-  fish2Y_ = layout.waterTop + heightSpan * 28 / 100;
-  fish2Vx_ = -8;
-  fish2Vy_ = 3;
-
-  fish3X_ = layout.tankX + widthSpan * 42 / 100;
-  fish3Y_ = layout.waterTop + heightSpan * 58 / 100;
-  fish3Vx_ = 7;
-  fish3Vy_ = -3;
-
-  fish4X_ = layout.tankX + widthSpan * 24 / 100;
-  fish4Y_ = layout.waterTop + heightSpan * 44 / 100;
-  fish4Vx_ = 6;
-  fish4Vy_ = 2;
-
-  fish5X_ = layout.tankX + widthSpan * 34 / 100;
-  fish5Vx_ = -5;
-
   shrimpX_ = layout.tankX + 70;
   snailX_ = layout.tankX + 180;
   bubbleY_ = layout.sandTop - 30;
+  initCommunity();
+  clampActorsToLayout();
+}
+
+void FishPetActivity::initGroup(GroupRuntime& group, const fishpet::RosterGroup& rosterGroup, uint8_t slot,
+                                const fishpet::AquariumLayout& layout, unsigned long nowMs) {
+  const fishpet::SpeciesProfile& profile = fishpet::speciesProfile(rosterGroup.species);
+  const int sw = fishart::stageDisplayWidth(rosterGroup.species, pet_.growth);
+  const int sh = fishart::stageDisplayHeight(rosterGroup.species, pet_.growth);
+  const int fullMinY = layout.waterTop + 8;
+  const int fullMaxY = std::max(fullMinY, layout.sandTop - sh - 4);
+  const int padX = fishpet::groupHorizontalPadding(rosterGroup.kind);
+  const int minX = layout.tankX + 8 + padX;
+  const int maxX = std::max(minX, layout.tankX + layout.tankW - 8 - sw - padX);
+  const int spanX = maxX - minX + 1;
+
+  group.species = rosterGroup.species;
+  group.count = rosterGroup.count;
+  group.kind = rosterGroup.kind;
+  group.x = minX + ((static_cast<int>(slot) * 97 + static_cast<int>(rosterGroup.species) * 41 + 17) % spanX);
+  if (rosterGroup.kind == fishpet::GroupKind::BottomGrazer) {
+    group.y = fullMaxY;
+  } else {
+    const int bandMinY = fullMinY + ((fullMaxY - fullMinY) * profile.minDepthPct + 50) / 100;
+    const int bandMaxY = fullMinY + ((fullMaxY - fullMinY) * profile.maxDepthPct + 50) / 100;
+    group.y = (bandMinY + bandMaxY) / 2;
+  }
+  const int direction = ((static_cast<int>(rosterGroup.species) + slot) & 1) ? 1 : -1;
+  group.vx = direction * std::max(1, static_cast<int>(profile.speed));
+  group.vy = (rosterGroup.kind == fishpet::GroupKind::BottomGrazer)
+                 ? 0
+                 : ((((static_cast<int>(rosterGroup.species) + slot) & 2) != 0) ? 1 : -1) *
+                       std::max(1, static_cast<int>(profile.speed) / 3);
+  group.bornMs = nowMs;
+}
+
+void FishPetActivity::initCommunity() {
+  groupCount_ = 0;
+  const fishpet::Roster roster = fishpet::buildRoster(pet_);
+  const fishpet::AquariumLayout layout =
+      fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
+  const unsigned long nowMs = millis();
+  for (uint8_t i = 0; i < roster.count && i < fishpet::kMaxGroups; ++i) {
+    initGroup(groups_[i], roster.groups[i], i, layout, nowMs);
+    ++groupCount_;
+  }
+}
+
+void FishPetActivity::syncCommunityToRoster() {
+  const fishpet::Roster roster = fishpet::buildRoster(pet_);
+  const fishpet::AquariumLayout layout =
+      fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
+  const unsigned long nowMs = millis();
+  GroupRuntime next[fishpet::kMaxGroups];
+  uint8_t nextCount = 0;
+  for (uint8_t i = 0; i < roster.count && nextCount < fishpet::kMaxGroups; ++i) {
+    const fishpet::RosterGroup& rosterGroup = roster.groups[i];
+    bool found = false;
+    for (uint8_t old = 0; old < groupCount_; ++old) {
+      if (groups_[old].species == rosterGroup.species) {
+        next[nextCount] = groups_[old];
+        next[nextCount].count = rosterGroup.count;
+        next[nextCount].kind = rosterGroup.kind;
+        found = true;
+        break;
+      }
+    }
+    if (!found) initGroup(next[nextCount], rosterGroup, nextCount, layout, nowMs);
+    ++nextCount;
+  }
+  groupCount_ = nextCount;
+  for (uint8_t i = 0; i < nextCount; ++i) groups_[i] = next[i];
   clampActorsToLayout();
 }
 
 void FishPetActivity::clampActorsToLayout() {
   const fishpet::AquariumLayout layout =
       fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
-  const int dw = fishart::stageDisplayWidth(pet_.growth);
-  const int dh = fishart::stageDisplayHeight(pet_.growth);
+  const uint8_t mainSpecies = fishpet::hasSpecies(pet_) ? pet_.species : static_cast<uint8_t>(fishpet::Goldfish);
+  const int dw = fishart::stageDisplayWidth(mainSpecies, pet_.growth);
+  const int dh = fishart::stageDisplayHeight(mainSpecies, pet_.growth);
   const int minX = layout.tankX + 8;
   const int maxX = std::max(minX, layout.tankX + layout.tankW - 8 - dw);
   const int minY = layout.waterTop + 8;
   const int maxY = std::max(minY, layout.sandTop - dh - 4);
+  fishX_ = clampInt(fishX_, minX, maxX);
+  fishY_ = clampInt(fishY_, minY, maxY);
 
-  auto clampPos = [&](int& x, int& y) {
-    x = clampInt(x, minX, maxX);
-    y = clampInt(y, minY, maxY);
-  };
-  clampPos(fishX_, fishY_);
-  clampPos(fish2X_, fish2Y_);
-  clampPos(fish3X_, fish3Y_);
-  clampPos(fish4X_, fish4Y_);
-  fish5X_ = clampInt(fish5X_, minX, maxX);
+  for (uint8_t i = 0; i < groupCount_; ++i) {
+    GroupRuntime& group = groups_[i];
+    const int sw = fishart::stageDisplayWidth(group.species, pet_.growth);
+    const int sh = fishart::stageDisplayHeight(group.species, pet_.growth);
+    const int padX = fishpet::groupHorizontalPadding(group.kind);
+    const int groupMinX = layout.tankX + 8 + padX;
+    const int groupMaxX = std::max(groupMinX, layout.tankX + layout.tankW - 8 - sw - padX);
+    const int groupMinY = layout.waterTop + 8;
+    const int groupMaxY = std::max(groupMinY, layout.sandTop - sh - 4);
+    group.x = clampInt(group.x, groupMinX, groupMaxX);
+    group.y = clampInt(group.y, groupMinY, groupMaxY);
+  }
 
   const int crewMin = layout.tankX + 32;
   const int crewMax = layout.tankX + layout.tankW - 60;
@@ -295,16 +367,59 @@ void FishPetActivity::clampActorsToLayout() {
   bubbleY_ = clampInt(bubbleY_, layout.waterTop + 12, std::max(layout.waterTop + 12, layout.sandTop - 20));
 }
 
+void FishPetActivity::updateCommunity(const fishpet::AquariumLayout& layout, unsigned long nowMs, bool awake) {
+  if (!awake) return;
+  auto bounce = [](int& pos, int& vel, int lo, int hi) {
+    if (pos < lo) {
+      pos = lo;
+      vel = std::abs(vel);
+    } else if (pos > hi) {
+      pos = hi;
+      vel = -std::abs(vel);
+    }
+  };
+  for (uint8_t i = 0; i < groupCount_; ++i) {
+    GroupRuntime& group = groups_[i];
+    const fishpet::SpeciesProfile& profile = fishpet::speciesProfile(group.species);
+    const int sw = fishart::stageDisplayWidth(group.species, pet_.growth);
+    const int sh = fishart::stageDisplayHeight(group.species, pet_.growth);
+    const int fullMinY = layout.waterTop + 8;
+    const int fullMaxY = std::max(fullMinY, layout.sandTop - sh - 4);
+    const int padX = fishpet::groupHorizontalPadding(group.kind);
+    const int minX = layout.tankX + 8 + padX;
+    const int maxX = std::max(minX, layout.tankX + layout.tankW - 8 - sw - padX);
+
+    if (group.kind == fishpet::GroupKind::BottomGrazer) {
+      // The whole Corydoras group follows the shared surface-trip cycle from
+      // its creation time; on the sand it crawls horizontally as a pair.
+      const uint32_t elapsed = static_cast<uint32_t>(nowMs - group.bornMs);
+      const uint8_t depth = fishpet::coryDepthPercent(elapsed);
+      group.y = fullMinY + ((fullMaxY - fullMinY) * static_cast<int>(depth) + 50) / 100;
+      group.x += group.vx;
+      bounce(group.x, group.vx, minX, maxX);
+    } else {
+      const int bandMinY = fullMinY + ((fullMaxY - fullMinY) * profile.minDepthPct + 50) / 100;
+      const int bandMaxY = fullMinY + ((fullMaxY - fullMinY) * profile.maxDepthPct + 50) / 100;
+      group.x += group.vx;
+      group.y += group.vy;
+      bounce(group.x, group.vx, minX, maxX);
+      bounce(group.y, group.vy, bandMinY, bandMaxY);
+    }
+    group.x = clampInt(group.x, layout.tankX + 8, std::max(layout.tankX + 8, layout.tankX + layout.tankW - 8 - sw));
+    group.y = clampInt(group.y, fullMinY, fullMaxY);
+  }
+}
+
 void FishPetActivity::updateActors() {
   const fishpet::AquariumLayout layout =
       fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
-  const int dw = fishart::stageDisplayWidth(pet_.growth);
-  const int dh = fishart::stageDisplayHeight(pet_.growth);
+  const uint8_t mainSpecies = fishpet::hasSpecies(pet_) ? pet_.species : static_cast<uint8_t>(fishpet::Goldfish);
+  const int dw = fishart::stageDisplayWidth(mainSpecies, pet_.growth);
+  const int dh = fishart::stageDisplayHeight(mainSpecies, pet_.growth);
   const int minX = layout.tankX + 8;
   const int maxX = std::max(minX, layout.tankX + layout.tankW - 8 - dw);
   const int minY = layout.waterTop + 8;
   const int maxY = std::max(minY, layout.sandTop - dh - 4);
-  const uint8_t rank = fishpet::rankForCare(pet_.carePoints);
 
   auto bounce = [](int& pos, int& vel, int lo, int hi) {
     if (pos < lo) {
@@ -351,27 +466,21 @@ void FishPetActivity::updateActors() {
       } else {
         fishX_ += fishVx_;
         fishY_ += fishVy_;
+        // Drift back toward the species' preferred depth band when idle.
+        const fishpet::SpeciesProfile& profile = fishpet::speciesProfile(mainSpecies);
+        const int bandMinY = minY + ((maxY - minY) * profile.minDepthPct + 50) / 100;
+        const int bandMaxY = minY + ((maxY - minY) * profile.maxDepthPct + 50) / 100;
+        if (fishY_ < bandMinY)
+          fishY_ += 2;
+        else if (fishY_ > bandMaxY)
+          fishY_ -= 2;
       }
       bounce(fishX_, fishVx_, minX, maxX);
       bounce(fishY_, fishVy_, minY, maxY);
     }
   }
 
-  if (!sleeping_) {
-    auto moveMate = [&](int& x, int& y, int& vx, int& vy) {
-      x += vx;
-      y += vy;
-      bounce(x, vx, minX, maxX);
-      bounce(y, vy, minY, maxY);
-    };
-    if (rank >= 2) moveMate(fish2X_, fish2Y_, fish2Vx_, fish2Vy_);
-    if (rank >= 3) moveMate(fish3X_, fish3Y_, fish3Vx_, fish3Vy_);
-    if (rank >= 4) moveMate(fish4X_, fish4Y_, fish4Vx_, fish4Vy_);
-    if (rank >= 5) {
-      fish5X_ += fish5Vx_;
-      bounce(fish5X_, fish5Vx_, minX, maxX);
-    }
-  }
+  updateCommunity(layout, millis(), !sleeping_);
 
   const int shrimpMin = layout.tankX + 54;
   const int shrimpMax = std::min(layout.tankX + layout.tankW - 60, layout.tankX + 200);
@@ -452,8 +561,8 @@ void FishPetActivity::activateTool(int idx) {
 
   const fishpet::AquariumLayout layout =
       fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
-  const int dw = fishart::stageDisplayWidth(pet_.growth);
-  const int dh = fishart::stageDisplayHeight(pet_.growth);
+  const int dw = fishart::stageDisplayWidth(pet_.species, pet_.growth);
+  const int dh = fishart::stageDisplayHeight(pet_.species, pet_.growth);
 
   const uint8_t beforeGrowth = pet_.growth;
   const uint8_t beforeRank = fishpet::rankForCare(pet_.carePoints);
@@ -636,8 +745,8 @@ void FishPetActivity::render(RenderLock&&) {
     }
   };
 
-  const int dw = fishart::stageDisplayWidth(pet_.growth);
-  const int dh = fishart::stageDisplayHeight(pet_.growth);
+  const int dw = fishart::stageDisplayWidth(pet_.species, pet_.growth);
+  const int dh = fishart::stageDisplayHeight(pet_.species, pet_.growth);
 
   if (pet_.growth > fishpet::Egg) {
     const int bx = fishX_ + (fishVx_ > 0 ? dw - 8 : 2);
@@ -672,11 +781,10 @@ void FishPetActivity::render(RenderLock&&) {
     fishpet::drawTankFish(renderer, pet_, pet_.species, fishX_, fishY_, fishVx_, animFrame_);
   }
 
-  if (rank >= 2) fishpet::drawTankFish(renderer, pet_, fishpet::Guppy, fish2X_, fish2Y_, fish2Vx_, animFrame_);
-  if (rank >= 3) fishpet::drawTankFish(renderer, pet_, fishpet::Molly, fish3X_, fish3Y_, fish3Vx_, animFrame_);
-  if (rank >= 4) fishpet::drawTankFish(renderer, pet_, fishpet::Pufferfish, fish4X_, fish4Y_, fish4Vx_, animFrame_);
-  if (rank >= 5) {
-    fishpet::drawTankFish(renderer, pet_, fishpet::Catfish, fish5X_, layout.sandTop - dh - 2, fish5Vx_, animFrame_);
+  for (uint8_t gi = 0; gi < groupCount_; ++gi) {
+    const GroupRuntime& group = groups_[gi];
+    fishpet::drawTankFishGroup(renderer, pet_, group.species, group.count, group.kind, group.x, group.y, group.vx,
+                               animFrame_, layout);
   }
 
   // Behavior indicators.
@@ -722,14 +830,26 @@ void FishPetActivity::render(RenderLock&&) {
   drawBar(24 + colW + 10, layout.statsY, colW, "Happy", pet_.happy);
   drawBar(24 + 2 * (colW + 10), layout.statsY, colW, "Clean", static_cast<uint8_t>(100 - pet_.algae));
 
-  char info1[96];
-  const uint32_t nextXp = fishpet::nextGrowthXp(pet_.growth);
-  if (nextXp > 0 && pet_.growth < fishpet::Elder) {
+  char info1[128];
+  const bool mainIsBetta = pet_.species == fishpet::Betta;
+  const uint32_t nextGrowthXp = fishpet::nextGrowthXp(pet_.growth);
+  if (pet_.growth < fishpet::Elder && nextGrowthXp > 0) {
     std::snprintf(info1, sizeof(info1), "Rank %u | XP %lu/%lu | Next: %s", unsigned(rank),
-                  static_cast<unsigned long>(pet_.carePoints), static_cast<unsigned long>(nextXp),
+                  static_cast<unsigned long>(pet_.carePoints), static_cast<unsigned long>(nextGrowthXp),
                   fishpet::growthName(static_cast<uint8_t>(pet_.growth + 1)));
+  } else if (rank < fishpet::kMaxTankRank) {
+    const uint32_t nextRankXp = fishpet::nextRankXp(rank);
+    if (nextRankXp > pet_.carePoints) {
+      const char* nextUnlock = fishpet::nextRankUnlockLabel(rank, mainIsBetta);
+      std::snprintf(info1, sizeof(info1), "Rank %u | XP %lu/%lu | Next: %s", unsigned(rank),
+                    static_cast<unsigned long>(pet_.carePoints), static_cast<unsigned long>(nextRankXp),
+                    nextUnlock ? nextUnlock : "");
+    } else {
+      std::snprintf(info1, sizeof(info1), "Rank %u | XP %lu | Next: Rank %u", unsigned(rank),
+                    static_cast<unsigned long>(pet_.carePoints), unsigned(rank + 1));
+    }
   } else {
-    std::snprintf(info1, sizeof(info1), "Rank %u | XP %lu | Max growth", unsigned(rank),
+    std::snprintf(info1, sizeof(info1), "Rank %u | XP %lu | Tank complete", unsigned(rank),
                   static_cast<unsigned long>(pet_.carePoints));
   }
   char fittedInfo1[96];
