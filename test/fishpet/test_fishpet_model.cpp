@@ -30,6 +30,7 @@ static void testNamesAndTiers() {
   CHECK(std::strcmp(speciesName(Catfish), "Catfish") == 0);
   CHECK(std::strcmp(growthName(Elder), "Elder") == 0);
   CHECK(std::strcmp(toolName(Sleep), "Sleep") == 0);
+  CHECK(std::strcmp(toolName(Eggs), "Eggs") == 0);
   CHECK(std::strcmp(toolName(Fresh), "Fresh") == 0);
   CHECK(rankForCare(0) == 1);
   CHECK(rankForCare(25) == 2);
@@ -284,6 +285,10 @@ static void testSerializationAndMigration() {
   s.lastSavedSec = 1800000123ULL;
   s.toolXpDay = 20833;
   for (int i = 0; i < kToolXpToolCount; ++i) s.toolLastXpSec[i] = 1700000000U + i;
+  s.eggCount = 4;
+  s.bonusTankmates = static_cast<uint8_t>((1u << NeonTetra) | (1u << Guppy));
+  s.eggFlags = kEggFlagInitialized;
+  s.lastBooksCount = 1234;
   uint8_t buf[kPersistedStateSize];
   CHECK(serializePetState(s, buf, sizeof(buf)) == kPersistedStateSize);
   CHECK(std::memcmp(buf, kMagicV3, 4) == 0);
@@ -381,6 +386,50 @@ static void testSerializationAndMigration() {
   CHECK(!deserializePetState(nullptr, 0, out));
 }
 
+static void testReadingEggs() {
+  PetState s;
+  CHECK((s.eggFlags & kEggFlagInitialized) == 0);
+  CHECK(awardReadingEggs(s, 2) == 0);
+  CHECK(s.eggCount == 0);
+  CHECK((s.eggFlags & kEggFlagInitialized) != 0);
+  CHECK(s.lastBooksCount == 2);
+  CHECK(awardReadingEggs(s, 4) == 0);
+  CHECK(s.eggCount == 0 && s.lastBooksCount == 2);
+  CHECK(awardReadingEggs(s, 5) == 1);
+  CHECK(s.eggCount == 1 && s.lastBooksCount == 5);
+  CHECK(awardReadingEggs(s, 5) == 0);
+  CHECK(awardReadingEggs(s, 8) == 1);
+  CHECK(s.eggCount == 2 && s.lastBooksCount == 8);
+  CHECK(awardReadingEggs(s, 2) == 0);  // A lower reading count must not regress or award.
+  CHECK(s.eggCount == 2 && s.lastBooksCount == 8);
+  CHECK(awardReadingEggs(s, 11) == 1);
+  CHECK(s.eggCount == 3 && s.lastBooksCount == 11);
+
+  PetState backfill;
+  CHECK(awardReadingEggs(backfill, 100) == kInitialMysteryEggBackfillCap);
+  CHECK(backfill.eggCount == kInitialMysteryEggBackfillCap);
+  CHECK(backfill.lastBooksCount == 100);
+
+  PetState capped;
+  capped.eggFlags = kEggFlagInitialized;
+  CHECK(awardReadingEggs(capped, 30) == kMaxPendingMysteryEggs);
+  CHECK(capped.eggCount == kMaxPendingMysteryEggs);
+  CHECK(capped.lastBooksCount == 27);
+  CHECK(awardReadingEggs(capped, 33) == 0);
+  CHECK(capped.eggCount == kMaxPendingMysteryEggs);
+  CHECK(capped.lastBooksCount == 27);
+  capped.eggCount = static_cast<uint8_t>(kMaxPendingMysteryEggs - 1);
+  CHECK(awardReadingEggs(capped, 33) == 1);
+  CHECK(capped.eggCount == kMaxPendingMysteryEggs);
+  CHECK(capped.lastBooksCount == 30);
+
+  PetState masks;
+  masks.bonusTankmates = static_cast<uint8_t>((1u << Guppy) | (1u << Betta));
+  CHECK(hasBonusTankmate(masks, Guppy));
+  CHECK(!hasBonusTankmate(masks, Betta));
+  CHECK(!hasBonusTankmate(masks, Molly));
+}
+
 static void testSleepModes() {
   CHECK(std::strcmp(sleepModeLabel(SleepOff), "OFF") == 0);
   CHECK(std::strcmp(sleepModeLabel(SleepStatic), "ON") == 0);
@@ -408,6 +457,7 @@ int main() {
   testApplyElapsed();
   testToolsAndCooldowns();
   testSerializationAndMigration();
+  testReadingEggs();
   testSleepModes();
   if (failures != 0) {
     std::fprintf(stderr, "%d Fish Tank model test(s) failed\n", failures);

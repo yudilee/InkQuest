@@ -15,11 +15,18 @@ constexpr uint16_t kPersistedCareOffset = 20;
 constexpr uint16_t kPersistedLastSavedOffset = 24;
 constexpr uint16_t kPersistedToolXpDayOffset = 32;
 constexpr uint16_t kPersistedToolLastXpOffset = 36;
+// The former trailing padding/reserved area of the 64-byte FSH3 record now
+// carries reading-egg state. Older saves leave these bytes zero.
+constexpr uint16_t kPersistedLastBooksOffset = 56;
+constexpr uint16_t kPersistedEggCountOffset = 60;
+constexpr uint16_t kPersistedBonusTankmatesOffset = 61;
+constexpr uint16_t kPersistedEggFlagsOffset = 62;
 
 const char* const kSpeciesNames[SpeciesCount] = {"Goldfish",   "Guppy",   "Betta",      "Molly",
                                                  "Pufferfish", "Catfish", "Neon Tetra", "Corydoras"};
 const char* const kGrowthNames[GrowthCount] = {"Egg", "Fry", "Juvenile", "Adult", "Elder"};
-const char* const kToolNames[ToolCount] = {"Feed", "Clean", "Filter", "Medicine", "Play", "Light", "Sleep", "Fresh"};
+const char* const kToolNames[ToolCount] = {"Feed",  "Clean", "Filter", "Medicine", "Play",
+                                           "Light", "Sleep", "Eggs",   "Fresh"};
 
 bool validClock(uint64_t nowSec) { return nowSec >= kValidEpochSec; }
 
@@ -68,6 +75,10 @@ bool deserializeV3(const uint8_t* data, size_t len, PetState& out) {
   for (uint8_t i = 0; i < kToolXpToolCount; ++i) {
     out.toolLastXpSec[i] = readU32(data + kPersistedToolLastXpOffset + i * 4);
   }
+  out.lastBooksCount = readU32(data + kPersistedLastBooksOffset);
+  out.eggCount = std::min<uint8_t>(data[kPersistedEggCountOffset], kMaxPendingMysteryEggs);
+  out.bonusTankmates = data[kPersistedBonusTankmatesOffset] & kEggEligibleTankmateMask;
+  out.eggFlags = data[kPersistedEggFlagsOffset] & kEggFlagInitialized;
   refreshGrowth(out);
   return true;
 }
@@ -142,6 +153,36 @@ const char* speciesName(uint8_t species) { return (species < SpeciesCount) ? kSp
 const char* growthName(uint8_t growth) { return (growth < GrowthCount) ? kGrowthNames[growth] : "Unknown"; }
 
 const char* toolName(uint8_t tool) { return (tool < ToolCount) ? kToolNames[tool] : "Tool"; }
+
+bool hasBonusTankmate(const PetState& state, uint8_t species) {
+  return species < SpeciesCount && species != Betta && (state.bonusTankmates & (1u << species)) != 0;
+}
+
+uint8_t awardReadingEggs(PetState& state, uint32_t completedBooks) {
+  uint8_t added = 0;
+  if ((state.eggFlags & kEggFlagInitialized) == 0) {
+    const uint32_t earned = completedBooks / kBooksPerMysteryEgg;
+    const uint32_t capped = std::min<uint32_t>(earned, kInitialMysteryEggBackfillCap);
+    const uint8_t room =
+        (state.eggCount < kMaxPendingMysteryEggs) ? static_cast<uint8_t>(kMaxPendingMysteryEggs - state.eggCount) : 0;
+    added = static_cast<uint8_t>(std::min<uint32_t>(capped, room));
+    state.eggCount = static_cast<uint8_t>(state.eggCount + added);
+    state.lastBooksCount = completedBooks;
+    state.eggFlags |= kEggFlagInitialized;
+    return added;
+  }
+  if (completedBooks <= state.lastBooksCount) return 0;
+  const uint32_t earned = (completedBooks - state.lastBooksCount) / kBooksPerMysteryEgg;
+  if (earned == 0) return 0;
+  const uint8_t room =
+      (state.eggCount < kMaxPendingMysteryEggs) ? static_cast<uint8_t>(kMaxPendingMysteryEggs - state.eggCount) : 0;
+  added = static_cast<uint8_t>(std::min<uint32_t>(earned, room));
+  state.eggCount = static_cast<uint8_t>(state.eggCount + added);
+  // Only consume the milestones that actually fit; when the user opens an egg,
+  // the remaining reading progress can be awarded on the next collection.
+  state.lastBooksCount += static_cast<uint32_t>(added) * kBooksPerMysteryEgg;
+  return added;
+}
 
 const char* sleepModeLabel(uint8_t mode) {
   switch (mode) {
@@ -466,6 +507,10 @@ size_t serializePetState(const PetState& state, uint8_t* out, size_t cap) {
   for (uint8_t i = 0; i < kToolXpToolCount; ++i) {
     writeU32(out + kPersistedToolLastXpOffset + i * 4, state.toolLastXpSec[i]);
   }
+  writeU32(out + kPersistedLastBooksOffset, state.lastBooksCount);
+  out[kPersistedEggCountOffset] = std::min<uint8_t>(state.eggCount, kMaxPendingMysteryEggs);
+  out[kPersistedBonusTankmatesOffset] = state.bonusTankmates & kEggEligibleTankmateMask;
+  out[kPersistedEggFlagsOffset] = state.eggFlags & kEggFlagInitialized;
   return kPersistedStateSize;
 }
 

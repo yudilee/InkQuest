@@ -16,6 +16,12 @@ constexpr char kSavePath[] = "/.crosspoint/fishpet.dat";
 bool loadPetStateFromFile(PetState& state, bool* migrated = nullptr);
 bool savePetStateToFile(const PetState& state);
 bool deletePetStateFile();
+// Award reading-milestone eggs using completed books from aggregated reading
+// stats. Returns the number of new eggs added (may be 0).
+uint8_t collectReadingEggs(PetState& state);
+// Clear eggs/bonus tankmates and establish a baseline at the current completed
+// book count (used by Start Fresh).
+void resetReadingEggs(PetState& state);
 
 // Reader reward: elapsed decay first, then +2 care (and a small mood nudge).
 void awardCare(uint32_t points);

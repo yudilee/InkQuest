@@ -12,6 +12,7 @@
 #include "FishPetLayout.h"
 #include "FishPetScene.h"
 #include "FishPetStageSprites.h"
+#include "activities/reader/GlobalReadingStats.h"
 #include "fontIds.h"
 
 namespace fishpet {
@@ -51,6 +52,18 @@ bool savePetStateToFile(const PetState& state) {
 bool deletePetStateFile() {
   if (!Storage.exists(kSavePath)) return true;
   return Storage.remove(kSavePath);
+}
+
+uint8_t collectReadingEggs(PetState& state) {
+  const GlobalReadingStats stats = GlobalReadingStats::loadAggregated();
+  return awardReadingEggs(state, stats.completedBooks);
+}
+
+void resetReadingEggs(PetState& state) {
+  state.eggCount = 0;
+  state.bonusTankmates = 0;
+  state.eggFlags = kEggFlagInitialized;
+  state.lastBooksCount = GlobalReadingStats::loadAggregated().completedBooks;
 }
 
 void awardCare(uint32_t points) {

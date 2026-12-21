@@ -45,6 +45,9 @@ const SpeciesProfile& speciesProfile(uint8_t species);
 bool isSchoolingSpecies(uint8_t species);
 bool isBottomGrazer(uint8_t species);
 Roster buildRoster(const PetState& pet);
+// Chooses an already-unlocked, non-Betta tankmate that does not yet have its
+// one reading-egg bonus individual. Returns SpeciesUnset if none is eligible.
+uint8_t chooseEggTankmate(const PetState& pet, uint32_t roll);
 uint8_t countBettas(const PetState& pet, const Roster& roster);
 const char* rankUnlockLabel(uint8_t rank, bool mainIsBetta);
 const char* nextRankUnlockLabel(uint8_t rank, bool mainIsBetta);

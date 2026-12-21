@@ -4,7 +4,8 @@
 schooling/Corydoras/Betta behavior, plant/hardscape expansion, and the
 source-sheet 1× line-art sprite/scenery upgrade (redrawn fish, plants,
 hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects),
-the flicker-free FAST-only refresh policy, and the Start Fresh reset option. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
+the flicker-free FAST-only refresh policy, the Start Fresh reset option, and the
+reading-reward Mystery Eggs. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
 live in `test/fishpet/` and the simulator regression is
 `scripts/test_fishpet.py`.
 
@@ -497,7 +498,7 @@ introduced.
    regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
    screen, and legacy migration (`scripts/test_fishpet.py`); the generator
    reproduces its headers deterministically before the formatting pass. Flash
-   remains well inside the C3 budget (release image 6,019,120 bytes, 534,480
+   remains well inside the C3 budget (release image 6,021,632 bytes, 531,968
    bytes free in OTA; RAM 75,532 / 327,680); no full-screen buffer, PSRAM, or
    heap sprite allocation was added.
 10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
@@ -532,3 +533,17 @@ introduced.
     chooser without picking a species leaves no save. Simulator regressions
     cover cancel, erase-and-exit, and erase-and-reselect; the dialog screenshot
     is `docs/screenshots/fishpet_start_fresh.png`.
+14. **Reading Mystery Eggs:** every 3 finished books from the aggregated reading
+    stats adds one Mystery Egg; first activation backfills up to 3 eggs for
+    books finished before the feature existed, and pending eggs are capped at
+    9. The Eggs toolbar slot opens one egg manually, shows a reveal overlay,
+    and hatches one bonus individual of an unlocked non-Betta tankmate species
+    (one bonus per species). Eggs wait when no tankmate is unlocked yet; after
+    all six eligible species have their bonus, an egg becomes a +5 Care treat.
+    Start Fresh clears pending eggs and bonus tankmates and establishes a new
+    reading baseline. Egg state lives in the former trailing padding of the
+    64-byte `FSH3` record (last-books count, egg count, bonus mask, flags);
+    older saves read as zero and receive the capped first-run backfill. Host
+    tests cover award/cap/serialization/roster/formation logic; simulator tests
+    cover reading backfill, a random hatch, and waiting at rank 1. The hatch
+    screenshot is `docs/screenshots/fishpet_mystery_egg.png`.

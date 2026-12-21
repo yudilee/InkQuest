@@ -60,7 +60,8 @@ def build_fsh2(stage, hunger, algae, happy, sick, waste, sleep_mode, age, care, 
 
 
 def build_fsh3(species, growth, seen_growth, seen_rank, hunger, algae, happy, sick, waste, sleep_mode,
-               feed_tally, tool_xp_today, age, care, last_saved, tool_xp_day=0, tool_last_xp=None):
+               feed_tally, tool_xp_today, age, care, last_saved, tool_xp_day=0, tool_last_xp=None,
+               egg_count=0, bonus_tankmates=0, last_books_count=0, egg_flags=0):
     if tool_last_xp is None:
         tool_last_xp = [0, 0, 0, 0, 0]
     buf = bytearray(STATE_SIZE3)
@@ -83,6 +84,18 @@ def build_fsh3(species, growth, seen_growth, seen_rank, hunger, algae, happy, si
     struct.pack_into("<I", buf, 32, tool_xp_day)
     for i, value in enumerate(tool_last_xp):
         struct.pack_into("<I", buf, 36 + i * 4, value)
+    struct.pack_into("<I", buf, 56, last_books_count)
+    buf[60] = egg_count
+    buf[61] = bonus_tankmates
+    buf[62] = egg_flags
+    return bytes(buf)
+
+
+def build_global_stats(completed_books: int) -> bytes:
+    """A legacy 175-byte v4 global stats payload; the loader accepts it without a trailer."""
+    buf = bytearray(175)
+    buf[0] = 4
+    struct.pack_into("<I", buf, 13, completed_books)
     return bytes(buf)
 
 
@@ -109,6 +122,10 @@ def parse_fsh3(data: bytes) -> dict:
         "last_saved": struct.unpack_from("<Q", data, 24)[0],
         "tool_xp_day": struct.unpack_from("<I", data, 32)[0],
         "tool_last_xp": [struct.unpack_from("<I", data, 36 + i * 4)[0] for i in range(5)],
+        "last_books_count": struct.unpack_from("<I", data, 56)[0],
+        "egg_count": data[60],
+        "bonus_tankmates": data[61],
+        "egg_flags": data[62],
     }
 
 
@@ -128,7 +145,7 @@ def runtime_env(program: Path) -> dict:
 
 
 def run_case(program: Path, script: str, seeded_save: bytes | None = None, timeout: float = 25.0,
-             after_wake: str | None = None):
+             after_wake: str | None = None, extra_files: dict[str, bytes] | None = None):
     with tempfile.TemporaryDirectory(prefix="fishpet-sim-") as tmp:
         root = Path(tmp)
         fs = root / "fs_"
@@ -136,6 +153,10 @@ def run_case(program: Path, script: str, seeded_save: bytes | None = None, timeo
         crosspoint.mkdir(parents=True)
         if seeded_save is not None:
             (crosspoint / "fishpet.dat").write_bytes(seeded_save)
+        for relative, content in (extra_files or {}).items():
+            target = fs / relative.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
         env = runtime_env(program)
         env["CROSSPOINT_SIM_INPUT_SCRIPT"] = script
         if after_wake is not None:
@@ -305,7 +326,7 @@ def case_start_fresh(program: Path):
     now = int(time.time())
     save = build_fsh3(species=3, growth=4, seen_growth=4, seen_rank=5, hunger=80, algae=12, happy=85,
                       sick=0, waste=0, sleep_mode=2, feed_tally=0, tool_xp_today=0, age=10, care=200,
-                      last_saved=now)
+                      last_saved=now, egg_count=1, bonus_tankmates=1 << 1, egg_flags=1)
 
     proc, out = run_case(program, START_FRESH_CANCEL_SCRIPT, seeded_save=save)
     require_success(proc, "start fresh cancel")
@@ -313,6 +334,7 @@ def case_start_fresh(program: Path):
         raise AssertionError("cancelling Start Fresh erased the save")
     st = parse_fsh3(out)
     assert st["species"] == 3 and st["care"] == 200 and st["sleep_mode"] == 2, st
+    assert st["egg_count"] == 1 and st["bonus_tankmates"] == (1 << 1) and st["egg_flags"] == 1, st
 
     proc, out = run_case(program, START_FRESH_SCRIPT, seeded_save=save)
     require_success(proc, "start fresh erase")
@@ -331,7 +353,55 @@ def case_start_fresh(program: Path):
     assert st["sleep_mode"] == 0, st
     assert st["hunger"] == 80 and st["algae"] == 12 and st["happy"] == 85, st
     assert st["feed_tally"] == 0 and st["tool_xp_today"] == 0, st
+    assert st["egg_count"] == 0 and st["bonus_tankmates"] == 0, st
     print("  start fresh: cancel keeps state; confirm erases and allows a new fish with reset progress OK")
+
+
+def case_mystery_eggs(program: Path):
+    now = int(time.time())
+    base = build_fsh3(species=0, growth=4, seen_growth=4, seen_rank=8, hunger=80, algae=12, happy=85,
+                      sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=20, care=420,
+                      last_saved=now)
+
+    # Reading backfill: 7 completed books at 3 per egg gives the capped 2 eggs.
+    stats_script = "1000:DOWN;1200:DOWN;1400:DOWN;1600:ENTER;2800:BACK;3800:QUIT"
+    proc, out = run_case(program, stats_script, seeded_save=base,
+                         extra_files={".crosspoint/global_stats_crossink-simulator.bin": build_global_stats(7)})
+    require_success(proc, "reading egg backfill")
+    if out is None:
+        raise AssertionError("reading egg backfill did not save")
+    st = parse_fsh3(out)
+    assert st["egg_count"] == 2, st
+    assert st["egg_flags"] == 1 and st["last_books_count"] == 7, st
+    assert st["bonus_tankmates"] == 0, st
+
+    # Opening a seeded egg hatches one unlocked, non-Betta bonus tankmate.
+    seeded = build_fsh3(species=0, growth=4, seen_growth=4, seen_rank=8, hunger=80, algae=12, happy=85,
+                        sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=20, care=420,
+                        last_saved=now, egg_count=1, egg_flags=1)
+    hatch_script = "1200:DOWN;1500:DOWN;1800:ENTER;2400:LEFT;2700:LEFT;3000:ENTER;6000:BACK;7000:QUIT"
+    proc, out = run_case(program, hatch_script, seeded_save=seeded)
+    require_success(proc, "mystery egg hatch")
+    if out is None:
+        raise AssertionError("mystery egg hatch did not save")
+    st = parse_fsh3(out)
+    assert st["egg_count"] == 0, st
+    assert st["egg_flags"] == 1, st
+    assert st["bonus_tankmates"] != 0, st
+    assert (st["bonus_tankmates"] & ~0xFA) == 0, st  # only unlocked non-Betta species bits
+
+    # With no unlocked tankmate yet, the egg is preserved and can be opened later.
+    low = build_fsh3(species=0, growth=0, seen_growth=0, seen_rank=1, hunger=80, algae=12, happy=85,
+                     sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=0, care=0,
+                     last_saved=now, egg_count=1, egg_flags=1)
+    proc, out = run_case(program, hatch_script, seeded_save=low)
+    require_success(proc, "mystery egg waits for rank")
+    if out is None:
+        raise AssertionError("low-rank egg check did not save")
+    st = parse_fsh3(out)
+    assert st["egg_count"] == 1 and st["bonus_tankmates"] == 0, st
+
+    print("  mystery eggs: reading backfill, random hatch and low-rank waiting OK")
 
 
 def main() -> int:
@@ -351,7 +421,9 @@ def main() -> int:
     case_rank_unlock_announcements(args.program)
     case_sleep_screen(args.program)
     case_start_fresh(args.program)
-    print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools, Start Fresh and save OK")
+    case_mystery_eggs(args.program)
+    print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools, Start Fresh, "
+          "mystery eggs and save OK")
     return 0
 
 

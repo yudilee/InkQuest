@@ -32,7 +32,7 @@ class FishPetActivity final : public Activity {
   bool paused_ = false;
   unsigned long ignoreInputUntil_ = 0;
 
-  int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep, 7=Fresh
+  int toolIdx_ = 0;  // 0=Feed, 1=Clean, 2=Filter, 3=Med, 4=Play, 5=Light, 6=Sleep, 7=Eggs, 8=Fresh
   bool lightOn_ = true;
   bool sleeping_ = false;
 
@@ -73,6 +73,8 @@ class FishPetActivity final : public Activity {
   uint8_t cleanFrames_ = 0;
   uint8_t pufferPuffFrames_ = 0;
   uint8_t pufferCooldown_ = 0;
+  uint8_t hatchFrames_ = 0;
+  uint8_t hatchSpecies_ = fishpet::SpeciesUnset;
 
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
@@ -90,6 +92,8 @@ class FishPetActivity final : public Activity {
   void selectSpecies(int idx);
   void promptStartFresh();
   void resetTankToFresh();
+  void hatchEgg();
+  void drawHatchReveal(const fishpet::AquariumLayout& layout) const;
   void initActorsForLayout();
   void clampActorsToLayout();
   void updateActors();

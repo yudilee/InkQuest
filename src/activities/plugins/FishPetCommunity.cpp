@@ -51,11 +51,25 @@ Roster buildRoster(const PetState& pet) {
       RosterGroup& group = roster.groups[roster.count++];
       group.species = species;
       group.count = profile.groupCount;
+      if (species != Betta && hasBonusTankmate(pet, species)) ++group.count;
       group.unlockRank = profile.unlockRank;
       group.kind = profile.kind;
     }
   }
   return roster;
+}
+
+uint8_t chooseEggTankmate(const PetState& pet, uint32_t roll) {
+  const Roster roster = buildRoster(pet);
+  uint8_t eligible[SpeciesCount];
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < roster.count; ++i) {
+    const uint8_t species = roster.groups[i].species;
+    if (species == Betta || hasBonusTankmate(pet, species)) continue;
+    eligible[count++] = species;
+  }
+  if (count == 0) return SpeciesUnset;
+  return eligible[roll % count];
 }
 
 uint8_t countBettas(const PetState& pet, const Roster& roster) {
@@ -128,14 +142,21 @@ void groupFormationOffset(GroupKind kind, uint8_t member, bool facingLeft, int& 
   int storedDx = 0;
   int storedDy = 0;
   if (kind == GroupKind::School) {
-    static constexpr int kSchoolDx[3] = {0, -31, -27};
-    static constexpr int kSchoolDy[3] = {0, 16, -16};
-    const uint8_t index = (member < 3) ? member : 2;
+    static constexpr int kSchoolDx[4] = {0, -31, -27, -8};
+    static constexpr int kSchoolDy[4] = {0, 16, -16, 32};
+    const uint8_t index = (member < 4) ? member : 3;
     storedDx = kSchoolDx[index];
     storedDy = kSchoolDy[index];
   } else if (kind == GroupKind::BottomGrazer) {
-    storedDx = -40;
-    storedDy = 5;
+    static constexpr int kBottomDx[3] = {0, -40, -22};
+    static constexpr int kBottomDy[3] = {0, 5, -6};
+    const uint8_t index = (member < 3) ? member : 2;
+    storedDx = kBottomDx[index];
+    storedDy = kBottomDy[index];
+  } else {
+    // A single-species reading-egg bonus adds a second fish in tandem.
+    storedDx = -28;
+    storedDy = 8;
   }
   dx = facingLeft ? -storedDx : storedDx;
   dy = storedDy;

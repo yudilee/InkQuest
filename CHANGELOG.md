@@ -3,14 +3,21 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,019,120` bytes / `534,480` bytes free in OTA partition)  
-**SHA-256:** `26ea5ca92de6f70feeff12fc092cd784ff59f680de4b51359883635bec1315da`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,021,632` bytes / `531,968` bytes free in OTA partition)  
+**SHA-256:** `22cff474df85e33caa2e42f0464dce89c74e2b5cf725dbdb5a4618044523f3b8`
 
 ---
 
+## Virtual Aquarium — Reading Mystery Eggs
+
+- **Reading milestone reward.** Every **3 finished books** in the aggregated reading stats adds a Mystery Egg. On first activation, up to 3 eggs are backfilled for books already finished; up to 9 eggs can wait unopened. The Eggs toolbar slot (with a count badge) opens one manually and shows a hatch reveal.
+- **Fixed-species blind box.** Each egg hatches one bonus individual of an already-unlocked, non-Betta tankmate species, at most one bonus per species. The random pool respects the Betta limit and rank unlocks; if no tankmate is unlocked yet, the egg waits. Once all eligible species have their bonus, the egg becomes a `+5 Care` treat.
+- **Persistence and reset.** Egg state uses the trailing padding of the existing 64-byte `FSH3` record (last-books count, egg count, bonus mask, flags), so the save size and magic stay unchanged; older saves read the new bytes as zero. Start Fresh clears pending eggs and bonus tankmates and starts a new reading baseline. The bonus fish appear in both the live tank and sleep screen, and the Start Fresh confirmation now also resets eggs.
+- **Testing/build.** Host tests cover reading awards/caps, serialization, egg tankmate selection, bonus roster counts, Betta exclusion, and extra formation slots. Simulator tests cover reading backfill, a random hatch, waiting at rank 1, Start Fresh reset, and the existing rank/sleep matrix. Firmware image: `6,021,632` bytes (`531,968` bytes free in OTA); RAM `75,532 / 327,680` bytes.
+
 ## Virtual Aquarium — Start Fresh Option
 
-- **Fresh toolbar action.** Added an eighth toolbar slot, `Fresh` (egg-plus glyph), after Sleep. Confirm on Fresh opens the shared `Start Fresh?` prompt with **Cancel** selected by default; Down then Confirm chooses Start Fresh.
+- **Fresh toolbar action.** Added a `Fresh` toolbar slot (egg-plus glyph) after Sleep. Confirm on Fresh opens the shared `Start Fresh?` prompt with **Cancel** selected by default; Down then Confirm chooses Start Fresh.
 - **What it erases.** Confirming deletes `/.crosspoint/fishpet.dat`, resets growth, care, rank, tool XP, age, sleep mode and transient effects, then returns to the four-species starter chooser. Cancelling, or a save-delete failure, leaves the current tank intact and reports status. Exiting the chooser without picking a fish leaves no save.
 - **Input safety and coverage.** A short input guard after the dialog closes prevents its closing Confirm release from reopening the prompt or auto-selecting a species. Simulator regressions cover Cancel, erase-and-exit, and erase-and-reselect (Guppy) with progress reset; the model test checks the Fresh tool name.
 - **Testing/build.** Host model and community tests pass; the full Fish Tank simulator suite (including the new Start Fresh cases), VN and RSS simulator tests pass. Firmware image: `6,019,120` bytes (`534,480` bytes free in OTA); RAM `75,532 / 327,680` bytes.

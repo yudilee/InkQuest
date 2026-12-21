@@ -26,6 +26,18 @@ enum Species : uint8_t {
   SpeciesUnset = 0xFF,
 };
 
+// Reading Mystery Eggs: one egg per N finished books. The first reading-egg
+// check backfills a small capped reward for books already finished before the
+// feature existed; Start Fresh establishes a fresh baseline.
+constexpr uint8_t kBooksPerMysteryEgg = 3;
+constexpr uint8_t kInitialMysteryEggBackfillCap = 3;
+constexpr uint8_t kMaxPendingMysteryEggs = 9;
+constexpr uint8_t kMysteryEggTreatCare = 5;
+constexpr uint8_t kEggFlagInitialized = 0x01;
+// Eligible bonus tankmate species (Betta is excluded by the one-Betta rule).
+constexpr uint8_t kEggEligibleTankmateMask =
+    (1u << Guppy) | (1u << Molly) | (1u << Pufferfish) | (1u << Catfish) | (1u << NeonTetra) | (1u << Corydoras);
+
 enum Growth : uint8_t {
   Egg = 0,
   Fry = 1,
@@ -43,8 +55,9 @@ enum Tool : uint8_t {
   Play = 4,
   Light = 5,
   Sleep = 6,
-  Fresh = 7,
-  ToolCount = 8,
+  Eggs = 7,
+  Fresh = 8,
+  ToolCount = 9,
 };
 
 enum SleepMode : uint8_t {
@@ -68,7 +81,10 @@ struct PetState {
   uint8_t sleepMode = SleepOff;
   uint8_t feedTally = 0;
   uint8_t toolXpToday = 0;
-  uint16_t reserved = 0;
+  uint8_t eggCount = 0;
+  uint8_t bonusTankmates = 0;  // one bonus individual per species bit
+  uint8_t eggFlags = 0;
+  uint32_t lastBooksCount = 0;
   uint32_t ageMinutes = 0;
   uint32_t carePoints = 0;
   uint64_t lastSavedSec = 0;
@@ -96,6 +112,8 @@ inline bool isStarterSpecies(uint8_t species) { return species < kStarterSpecies
 const char* speciesName(uint8_t species);
 const char* growthName(uint8_t growth);
 const char* toolName(uint8_t tool);
+uint8_t awardReadingEggs(PetState& state, uint32_t completedBooks);
+bool hasBonusTankmate(const PetState& state, uint8_t species);
 const char* sleepModeLabel(uint8_t mode);
 uint32_t sleepRefreshMinutes(uint8_t mode);
 uint8_t cycleSleepMode(uint8_t mode);

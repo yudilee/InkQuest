@@ -99,6 +99,43 @@ static void testBettaInvariant() {
   }
 }
 
+static void testBonusTankmates() {
+  PetState rank1 = petAt(0);
+  CHECK(chooseEggTankmate(rank1, 0) == SpeciesUnset);
+
+  PetState rank2 = petAt(25);
+  CHECK(chooseEggTankmate(rank2, 0) == Guppy);
+  rank2.bonusTankmates = static_cast<uint8_t>(1u << Guppy);
+  CHECK(chooseEggTankmate(rank2, 0) == SpeciesUnset);
+  CHECK(buildRoster(rank2).groups[0].count == 2);
+
+  PetState rank8 = petAt(420);
+  CHECK(chooseEggTankmate(rank8, 0) == Guppy);
+  CHECK(chooseEggTankmate(rank8, 1) == Molly);
+  CHECK(chooseEggTankmate(rank8, 2) == Pufferfish);
+  CHECK(chooseEggTankmate(rank8, 3) == Catfish);
+  CHECK(chooseEggTankmate(rank8, 4) == NeonTetra);
+  CHECK(chooseEggTankmate(rank8, 5) == Corydoras);
+  CHECK(chooseEggTankmate(rank8, 6) == Guppy);
+  rank8.bonusTankmates = static_cast<uint8_t>((1u << Guppy) | (1u << NeonTetra) | (1u << Corydoras) | (1u << Betta));
+  const Roster bonusRoster = buildRoster(rank8);
+  CHECK(bonusRoster.count == 7);
+  CHECK(bonusRoster.groups[0].species == Guppy && bonusRoster.groups[0].count == 2);
+  CHECK(bonusRoster.groups[4].species == NeonTetra && bonusRoster.groups[4].count == 4);
+  CHECK(bonusRoster.groups[5].species == Corydoras && bonusRoster.groups[5].count == 3);
+  CHECK(countBettas(rank8, bonusRoster) == 1);
+  uint8_t remaining = 0;
+  for (uint8_t i = 0; i < SpeciesCount; ++i) {
+    const uint8_t species = chooseEggTankmate(rank8, static_cast<uint32_t>(i));
+    if (species == Guppy || species == NeonTetra || species == Corydoras) continue;
+    if (species != SpeciesUnset) ++remaining;
+  }
+  CHECK(remaining > 0);
+  CHECK(chooseEggTankmate(rank8, 0) == Molly);
+  rank8.bonusTankmates = kEggEligibleTankmateMask;
+  CHECK(chooseEggTankmate(rank8, 0) == SpeciesUnset);
+}
+
 static void testLabels() {
   CHECK(std::strcmp(rankUnlockLabel(2, false), "Guppy") == 0);
   CHECK(std::strcmp(rankUnlockLabel(6, false), "Neon Tetra school") == 0);
@@ -154,14 +191,21 @@ static void testFormations() {
   CHECK(dx == -40 && dy == 5);
   groupFormationOffset(GroupKind::BottomGrazer, 1, true, dx, dy);
   CHECK(dx == 40 && dy == 5);
+  groupFormationOffset(GroupKind::School, 3, false, dx, dy);
+  CHECK(dx == -8 && dy == 32);
+  groupFormationOffset(GroupKind::BottomGrazer, 2, false, dx, dy);
+  CHECK(dx == -22 && dy == -6);
   groupFormationOffset(GroupKind::Single, 1, false, dx, dy);
-  CHECK(dx == 0 && dy == 0);
+  CHECK(dx == -28 && dy == 8);
+  groupFormationOffset(GroupKind::Single, 1, true, dx, dy);
+  CHECK(dx == 28 && dy == 8);
 }
 
 int main() {
   testProfiles();
   testRosterProgression();
   testBettaInvariant();
+  testBonusTankmates();
   testLabels();
   testCoryCycle();
   testFormations();
