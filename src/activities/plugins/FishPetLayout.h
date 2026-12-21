@@ -40,8 +40,8 @@ inline AquariumLayout computeAquariumLayout(int screenW, int screenH, bool sleep
   layout.sleepScreen = sleepScreen;
 
   const int margin = 16;
-  const int top = sleepScreen ? 80 : 70;
-  const int bottomReserve = sleepScreen ? 160 : 226;
+  const int top = sleepScreen ? 80 : 78;
+  const int bottomReserve = sleepScreen ? 160 : 230;
   layout.tankX = margin;
   layout.tankY = top;
   layout.tankW = screenW - margin * 2;
@@ -59,8 +59,8 @@ inline AquariumLayout computeAquariumLayout(int screenW, int screenH, bool sleep
   layout.waterTop = sleepScreen ? (layout.tankY + 24) : (layout.tankY + layout.toolbarH + 14);
   layout.sandTop = layout.tankY + layout.tankH - layout.footerH - (sleepScreen ? 30 : 26);
   layout.footerY = layout.tankY + layout.tankH - layout.footerH - 6;
-  layout.statsY = layout.tankY + layout.tankH + 12;
-  layout.infoY = layout.statsY + 60;
+  layout.statsY = layout.tankY + layout.tankH + 10;
+  layout.infoY = layout.statsY + 56;
   layout.sleepWakeY = layout.tankY + layout.tankH + 24;
   return layout;
 }

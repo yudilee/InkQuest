@@ -10,6 +10,7 @@
 
 #include "FishPetCommunity.h"
 #include "FishPetLayout.h"
+#include "FishPetRareSprites.h"
 #include "FishPetScene.h"
 #include "FishPetStageSprites.h"
 #include "activities/reader/GlobalReadingStats.h"
@@ -54,16 +55,39 @@ bool deletePetStateFile() {
   return Storage.remove(kSavePath);
 }
 
-uint8_t collectReadingEggs(PetState& state) {
+uint8_t collectReadingEggs(PetState& state, uint32_t* completedBooks) {
   const GlobalReadingStats stats = GlobalReadingStats::loadAggregated();
+  if (completedBooks) *completedBooks = stats.completedBooks;
   return awardReadingEggs(state, stats.completedBooks);
 }
 
+ReadingStatsSnapshot loadReadingStatsSnapshot() {
+  const GlobalReadingStats stats = GlobalReadingStats::loadAggregated();
+  ReadingStatsSnapshot snap;
+  snap.completedBooks = stats.completedBooks;
+  snap.totalReadingSeconds = stats.totalReadingSeconds;
+  snap.totalPagesTurned = stats.totalPagesTurned;
+  snap.longestReadingStreak = stats.longestReadingStreak;
+  return snap;
+}
+
+uint8_t collectReadingBadges(PetState& state, uint16_t* outNewMask, ReadingStatsSnapshot* outStats) {
+  const ReadingStatsSnapshot snap = loadReadingStatsSnapshot();
+  if (outStats) *outStats = snap;
+  return awardReadingBadges(state, snap, outNewMask);
+}
+
 void resetReadingEggs(PetState& state) {
+  const uint8_t cadenceBits = state.eggFlags & kEggCadenceMask;
   state.eggCount = 0;
   state.bonusTankmates = 0;
-  state.eggFlags = kEggFlagInitialized;
+  state.eggFlags = static_cast<uint8_t>(kEggFlagInitialized | cadenceBits);
   state.lastBooksCount = GlobalReadingStats::loadAggregated().completedBooks;
+  state.unlockedBadgesMask = 0;
+  state.rareUnlocksMask = 0;
+  state.rareHiddenMask = 0;
+  state.specialEggCount = 0;
+  state.tankStyleBits = 0;
 }
 
 void awardCare(uint32_t points) {
@@ -213,6 +237,20 @@ uint8_t renderSleepScreen(GfxRenderer& renderer) {
     const bool pufferPuffed = live && ((frame % 3U) == 2U);
     drawTankFishGroup(renderer, state, group.species, group.count, group.kind, gx, gy, gflip ? -1 : 1,
                       static_cast<uint8_t>(frame + gi), layout, pufferPuffed);
+  }
+
+  // Unlocked and visible rare badge pets also appear calmly on the sleep screen.
+  for (uint8_t r = 0; r < kRareFishCount; ++r) {
+    if (!isRareVisible(state, r)) continue;
+    const auto& sp = fishart::rareSprite(r);
+    const int rxRange = std::max(1, tw - 48 - sp.width);
+    const int rx = tx + 24 + static_cast<int>((static_cast<unsigned>(frame) * 43U + r * 71U) % static_cast<unsigned>(rxRange));
+    int ry = sandTop - sp.height - 2;
+    if (r == RareAngelfish || r == RareGlassCatfish || r == RareTurtle) {
+      const int ryRange = std::max(1, sandTop - waterTop - sp.height - 40);
+      ry = waterTop + 16 + static_cast<int>((static_cast<unsigned>(frame) * 19U + r * 37U) % static_cast<unsigned>(ryRange));
+    }
+    fishart::drawOutlinedPackedSprite(renderer, sp, rx, ry, 1, ((frame + r) & 1U) != 0);
   }
 
   char footer[64];

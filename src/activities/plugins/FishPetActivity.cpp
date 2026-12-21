@@ -14,6 +14,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "FishPetRareSprites.h"
 #include "FishPetReward.h"
 #include "FishPetScene.h"
 #include "FishPetSprites.h"
@@ -32,12 +33,13 @@ constexpr unsigned long kSleepStepMs = 10000UL;
 constexpr unsigned long kSaveDebounceMs = 60000UL;
 constexpr unsigned long kStatusMs = 2200UL;
 constexpr unsigned long kMilestoneStatusMs = 3200UL;
+constexpr unsigned long kTankMenuHoldMs = 800UL;
 
 const char* const kStarterDescriptions[fishpet::kStarterSpeciesCount] = {
-    "Round body, big two-lobed fan tail",
-    "Slim swimmer with a spotted fan tail",
+    "Round body, twin fan tail",
+    "Slim body, spotted fan tail",
     "Flowing halfmoon veil fins",
-    "Plump body with bold vertical bars",
+    "Plump body, vertical bars",
 };
 
 uint64_t currentEpoch() {
@@ -124,6 +126,21 @@ void FishPetActivity::onEnter() {
   pufferCooldown_ = 0;
   hatchFrames_ = 0;
   hatchSpecies_ = fishpet::SpeciesUnset;
+  rareRevealFrames_ = 0;
+  rareRevealItem_ = fishpet::RareUnset;
+  tankMenu_.clear();
+  tankMenuHoldHandled_ = false;
+  manualFullRefresh_ = false;
+  showingTankInfo_ = false;
+  showingBadges_ = false;
+  showingRarePreview_ = false;
+  badgeCursor_ = 0;
+  badgePopupMask_ = 0;
+  badgePopupFrames_ = 0;
+  statsSnap_ = fishpet::ReadingStatsSnapshot{};
+  eggProgressBooks_ = 0;
+  eggCadenceBooks_ = fishpet::kBooksPerMysteryEgg;
+  eggsFull_ = false;
   statusMsg_.clear();
   statusUntil_ = 0;
 
@@ -131,12 +148,20 @@ void FishPetActivity::onEnter() {
   choosingSpecies_ = !fishpet::hasSpecies(pet_);
   if (choosingSpecies_) speciesChoiceIdx_ = 0;
 
+  uint32_t completedBooks = 0;
   uint8_t newEggs = 0;
+  uint8_t newBadges = 0;
+  uint16_t newBadgeMask = 0;
   if (!choosingSpecies_) {
     const uint8_t eggFlagsBefore = pet_.eggFlags;
     const uint32_t booksBefore = pet_.lastBooksCount;
-    newEggs = fishpet::collectReadingEggs(pet_);
-    if (newEggs > 0 || pet_.eggFlags != eggFlagsBefore || pet_.lastBooksCount != booksBefore) dirty_ = true;
+    newEggs = fishpet::collectReadingEggs(pet_, &completedBooks);
+    newBadges = fishpet::collectReadingBadges(pet_, &newBadgeMask, &statsSnap_);
+    if (newBadges > 0 || newEggs > 0 || pet_.eggFlags != eggFlagsBefore || pet_.lastBooksCount != booksBefore) {
+      dirty_ = true;
+    }
+  } else {
+    statsSnap_ = fishpet::loadReadingStatsSnapshot();
   }
 
   const uint8_t beforeGrowth = pet_.growth;
@@ -155,7 +180,12 @@ void FishPetActivity::onEnter() {
       announceIfMilestone(std::min(beforeGrowth, pet_.seenGrowth), std::min(beforeRank, pet_.seenRank));
     }
   }
-  if (newEggs > 0) {
+  if (newBadges > 0) {
+    badgePopupMask_ = newBadgeMask;
+    badgePopupFrames_ = 6;
+    statusMsg_ = (newBadges == 1) ? "Badge unlocked! Special Egg!" : "Badges unlocked! Special Eggs!";
+    statusUntil_ = std::max(statusUntil_, millis() + kMilestoneStatusMs);
+  } else if (newEggs > 0) {
     if (statusMsg_.empty()) {
       statusMsg_ = (newEggs == 1) ? "Mystery Egg earned!" : "Mystery Eggs earned!";
     } else {
@@ -163,10 +193,12 @@ void FishPetActivity::onEnter() {
     }
     statusUntil_ = std::max(statusUntil_, millis() + kMilestoneStatusMs);
   }
+  refreshEggStatus(completedBooks);
   requestUpdate(true);
 }
 
 void FishPetActivity::onExit() {
+  tankMenu_.clear();
   syncElapsed(false);
   saveStateNow();
   renderer.setOrientation(prevOrientation_);
@@ -272,11 +304,13 @@ void FishPetActivity::selectSpecies(int idx) {
   pufferCooldown_ = 0;
   hatchFrames_ = 0;
   hatchSpecies_ = fishpet::SpeciesUnset;
-  const uint8_t newEggs = fishpet::collectReadingEggs(pet_);
+  uint32_t completedBooks = 0;
+  const uint8_t newEggs = fishpet::collectReadingEggs(pet_, &completedBooks);
   initActorsForLayout();
   statusMsg_ = std::string(fishpet::speciesName(pet_.species)) + " is ready!";
   if (newEggs > 0) statusMsg_ += (newEggs == 1) ? " Mystery Egg!" : " Mystery Eggs!";
   statusUntil_ = millis() + kStatusMs;
+  refreshEggStatus(completedBooks);
   saveStateNow();
   requestUpdate(true);
 }
@@ -314,6 +348,7 @@ void FishPetActivity::promptStartFresh() {
 }
 
 void FishPetActivity::resetTankToFresh() {
+  const uint8_t cadenceIndex = fishpet::eggCadenceIndex(pet_);
   pet_ = fishpet::PetState{};
   choosingSpecies_ = true;
   speciesChoiceIdx_ = 0;
@@ -334,7 +369,19 @@ void FishPetActivity::resetTankToFresh() {
   pufferCooldown_ = 0;
   hatchFrames_ = 0;
   hatchSpecies_ = fishpet::SpeciesUnset;
+  rareRevealFrames_ = 0;
+  rareRevealItem_ = fishpet::RareUnset;
+  badgePopupFrames_ = 0;
+  badgePopupMask_ = 0;
+  showingBadges_ = false;
+  showingRarePreview_ = false;
+  badgeCursor_ = 0;
   fishpet::resetReadingEggs(pet_);
+  fishpet::setEggCadence(pet_, cadenceIndex);
+  eggProgressBooks_ = 0;
+  eggCadenceBooks_ = fishpet::eggCadenceBooks(pet_);
+  eggsFull_ = false;
+  tankMenuHoldHandled_ = false;
   statusMsg_.clear();
   statusUntil_ = 0;
   const unsigned long now = millis();
@@ -345,7 +392,8 @@ void FishPetActivity::resetTankToFresh() {
 void FishPetActivity::hatchEgg() {
   if (pet_.eggCount == 0) {
     char msg[64];
-    std::snprintf(msg, sizeof(msg), "No eggs yet - finish %u books", unsigned(fishpet::kBooksPerMysteryEgg));
+    std::snprintf(msg, sizeof(msg), "No eggs yet - %u/%u books", unsigned(eggProgressBooks_),
+                  unsigned(eggCadenceBooks_));
     statusMsg_ = msg;
     statusUntil_ = millis() + kStatusMs;
     requestUpdate();
@@ -368,6 +416,9 @@ void FishPetActivity::hatchEgg() {
     celebrateFrames_ = 4;
     statusMsg_ = "All tankmates collected! Egg +5 Care";
     statusUntil_ = millis() + kMilestoneStatusMs;
+    uint32_t completedBooks = 0;
+    fishpet::collectReadingEggs(pet_, &completedBooks);
+    refreshEggStatus(completedBooks);
     dirty_ = true;
     saveStateNow();
     requestUpdate();
@@ -379,6 +430,9 @@ void FishPetActivity::hatchEgg() {
   hatchFrames_ = 5;
   statusMsg_.clear();
   statusUntil_ = 0;
+  uint32_t completedBooks = 0;
+  fishpet::collectReadingEggs(pet_, &completedBooks);
+  refreshEggStatus(completedBooks);
   syncCommunityToRoster();
   dirty_ = true;
   saveStateNow();
@@ -388,7 +442,7 @@ void FishPetActivity::hatchEgg() {
 void FishPetActivity::drawHatchReveal(const fishpet::AquariumLayout& layout) const {
   if (hatchSpecies_ >= fishpet::SpeciesCount) return;
   const int panelW = std::min(layout.tankW - 60, 300);
-  const int panelH = 180;
+  const int panelH = 196;
   if (panelW < 120) return;
   const int px = layout.tankX + (layout.tankW - panelW) / 2;
   const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
@@ -405,13 +459,481 @@ void FishPetActivity::drawHatchReveal(const fishpet::AquariumLayout& layout) con
   int scale = 2;
   while (scale > 1 && (dw * scale > panelW - 40 || dh * scale > 92)) --scale;
   const int sx = px + (panelW - dw * scale) / 2;
-  const int sy = py + 48 + (92 - dh * scale) / 2;
+  const int sy = py + 44 + (96 - dh * scale) / 2;
   fishart::drawStageSprite(renderer, hatchSpecies_, pet_.growth, static_cast<uint8_t>(animFrame_ & 1), sx, sy, scale,
                            false);
 
   const char* name = fishpet::speciesName(hatchSpecies_);
   const int nameW = renderer.getTextWidth(UI_12_FONT_ID, name, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, px + (panelW - nameW) / 2, py + panelH - 30, name, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, px + (panelW - nameW) / 2, py + panelH - 40, name, true, EpdFontFamily::BOLD);
+}
+
+void FishPetActivity::drawTankInfoOverlay(const fishpet::AquariumLayout& layout) const {
+  const int panelW = std::min(layout.tankW - 28, 390);
+  const int panelH = 268;
+  const int px = layout.tankX + (layout.tankW - panelW) / 2;
+  const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
+
+  renderer.fillRoundedRect(px, py, panelW, panelH, 12, Color::White);
+  renderer.drawRoundedRect(px, py, panelW, panelH, 2, 12, true);
+
+  const char* title = "Tank Info";
+  const int titleW = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, px + (panelW - titleW) / 2, py + 12, title, true, EpdFontFamily::BOLD);
+  renderer.fillRect(px + 16, py + 42, panelW - 32, 1, true);
+
+  const uint8_t rank = fishpet::rankForCare(pet_.carePoints);
+  const fishpet::Roster roster = fishpet::buildRoster(pet_);
+  int bonusCount = 0;
+  for (uint8_t s = 0; s < fishpet::SpeciesCount; ++s) {
+    if (fishpet::hasBonusTankmate(pet_, s)) ++bonusCount;
+  }
+
+  char line[96];
+  int ly = py + 52;
+  std::snprintf(line, sizeof(line), "Fish: %s (%s)", fishpet::speciesName(pet_.species),
+                fishpet::growthName(pet_.growth));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true, EpdFontFamily::BOLD);
+  ly += 25;
+
+  std::snprintf(line, sizeof(line), "Rank: %u/%u  |  XP: %lu  |  Eggs: %u", unsigned(rank),
+                unsigned(fishpet::kMaxTankRank), static_cast<unsigned long>(pet_.carePoints),
+                unsigned(pet_.eggCount));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true);
+  ly += 25;
+
+  std::snprintf(line, sizeof(line), "Groups: %u  |  Bonus: %d/6  |  Special: %u", unsigned(roster.count), bonusCount,
+                unsigned(pet_.specialEggCount));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true);
+  ly += 25;
+
+  std::snprintf(line, sizeof(line), "Preset: %s", fishpet::aquascapePresetName(fishpet::aquascapePreset(pet_)));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true);
+  ly += 25;
+
+  std::snprintf(line, sizeof(line), "Substrate: %s (%u/%u)",
+                fishpet::substrateName(fishpet::substrateStyle(pet_)),
+                unsigned(fishpet::substrateUnlockCount(pet_)), unsigned(fishpet::SubstrateCount));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true);
+  ly += 25;
+
+  char age[24];
+  formatAge(pet_.ageMinutes, age, sizeof(age));
+  std::snprintf(line, sizeof(line), "Age: %s  |  Sleep: %s", age, fishpet::sleepModeLabel(pet_.sleepMode));
+  renderer.drawText(UI_10_FONT_ID, px + 18, ly, line, true);
+  ly += 26;
+
+  // Rotating lightweight daily reading nudge.
+  static const char* const kDailyGoals[3] = {
+      "Goal: Read 20m today for +2 Care",
+      "Goal: Turn 30 pages for a happy tank",
+      "Goal: Finish a chapter to grow XP",
+  };
+  const char* goal = kDailyGoals[(statsSnap_.completedBooks + statsSnap_.longestReadingStreak) % 3];
+  const int gw = renderer.getTextWidth(UI_10_FONT_ID, goal, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - gw) / 2, ly, goal, true, EpdFontFamily::BOLD);
+
+  const char* dismiss = "Press any key to close";
+  const int disW = renderer.getTextWidth(UI_10_FONT_ID, dismiss, EpdFontFamily::REGULAR);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - disW) / 2, py + panelH - 28, dismiss, true);
+}
+
+void FishPetActivity::openSpecialBlindBox() {
+  if (pet_.specialEggCount == 0) {
+    statusMsg_ = "No Special Eggs yet - unlock badges!";
+    statusUntil_ = millis() + kStatusMs;
+    requestUpdate();
+    return;
+  }
+  uint32_t seed = 0;
+#ifndef SIMULATOR
+  seed = esp_random();
+#else
+  std::random_device rd;
+  seed = rd();
+#endif
+  bool unlockedSubstrate = false;
+  const uint8_t picked = fishpet::openSpecialEgg(pet_, seed, &unlockedSubstrate);
+  if (picked == fishpet::RareUnset) {
+    celebrateFrames_ = 4;
+    if (unlockedSubstrate) {
+      char msg[64];
+      std::snprintf(msg, sizeof(msg), "Substrate: %s! +10 Care",
+                    fishpet::substrateName(fishpet::substrateStyle(pet_)));
+      statusMsg_ = msg;
+    } else {
+      statusMsg_ = "All rares collected! +10 Care";
+    }
+    statusUntil_ = millis() + kMilestoneStatusMs;
+    ignoreInputUntil_ = millis() + 250UL;
+    dirty_ = true;
+    saveStateNow();
+    requestUpdate();
+    return;
+  }
+  rareRevealItem_ = picked;
+  rareRevealFrames_ = 6;
+  celebrateFrames_ = 4;
+  statusMsg_.clear();
+  statusUntil_ = 0;
+  ignoreInputUntil_ = millis() + 250UL;
+  const fishpet::AquariumLayout layout =
+      fishpet::computeAquariumLayout(renderer.getScreenWidth(), renderer.getScreenHeight(), false);
+  initRareActors(layout);
+  dirty_ = true;
+  saveStateNow();
+  requestUpdate();
+}
+
+void FishPetActivity::drawRareReveal(const fishpet::AquariumLayout& layout) const {
+  if (rareRevealItem_ >= fishpet::kRareCount) return;
+  const int panelW = std::min(layout.tankW - 44, 320);
+  const int panelH = 216;
+  const int px = layout.tankX + (layout.tankW - panelW) / 2;
+  const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
+
+  renderer.fillRoundedRect(px, py, panelW, panelH, 12, Color::White);
+  renderer.drawRoundedRect(px, py, panelW, panelH, 3, 12, true);
+  renderer.drawRoundedRect(px + 5, py + 5, panelW - 10, panelH - 10, 1, 9, true);
+
+  const char* title = "RARE BLIND BOX!";
+  const int titleW = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, px + (panelW - titleW) / 2, py + 14, title, true, EpdFontFamily::BOLD);
+
+  const auto& sp = fishart::rareSprite(rareRevealItem_);
+  int scale = 2;
+  while (scale > 1 && (sp.width * scale > panelW - 44 || sp.height * scale > 104)) --scale;
+  const int sx = px + (panelW - sp.width * scale) / 2;
+  const int sy = py + 46 + (104 - sp.height * scale) / 2;
+  fishart::drawOutlinedPackedSprite(renderer, sp, sx, sy, scale, false);
+
+  const char* name = fishpet::rareItemName(rareRevealItem_);
+  const int nameW = renderer.getTextWidth(UI_12_FONT_ID, name, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, px + (panelW - nameW) / 2, py + panelH - 58, name, true, EpdFontFamily::BOLD);
+
+  const char* cat = fishpet::rareItemCategory(rareRevealItem_);
+  const int catW = renderer.getTextWidth(UI_10_FONT_ID, cat, EpdFontFamily::REGULAR);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - catW) / 2, py + panelH - 30, cat, true);
+}
+
+void FishPetActivity::drawBadgeUnlockPopup(const fishpet::AquariumLayout& layout) const {
+  if (badgePopupMask_ == 0) return;
+  const int panelW = std::min(layout.tankW - 32, 356);
+  const int panelH = 152;
+  const int px = layout.tankX + (layout.tankW - panelW) / 2;
+  const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
+
+  renderer.fillRoundedRect(px, py, panelW, panelH, 12, Color::White);
+  renderer.drawRoundedRect(px, py, panelW, panelH, 3, 12, true);
+  renderer.drawRoundedRect(px + 5, py + 5, panelW - 10, panelH - 10, 1, 9, true);
+
+  const char* title = "BADGE UNLOCKED!";
+  const int tw = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, px + (panelW - tw) / 2, py + 16, title, true, EpdFontFamily::BOLD);
+
+  uint8_t first = 0;
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < fishpet::kBadgeCount; ++i) {
+    if ((badgePopupMask_ & (1u << i)) != 0) {
+      if (count == 0) first = i;
+      ++count;
+    }
+  }
+  char line[64];
+  if (count == 1) {
+    std::snprintf(line, sizeof(line), "%s (%s)", fishpet::badgeName(first), fishpet::badgeRequirement(first));
+  } else {
+    std::snprintf(line, sizeof(line), "%s +%u more!", fishpet::badgeName(first), unsigned(count - 1));
+  }
+  const int lw = renderer.getTextWidth(UI_10_FONT_ID, line, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - lw) / 2, py + 62, line, true, EpdFontFamily::BOLD);
+
+  char sub[48];
+  std::snprintf(sub, sizeof(sub), "+%u Special Blind-Box Egg%s", unsigned(count), count == 1 ? "" : "s");
+  const int sw = renderer.getTextWidth(UI_10_FONT_ID, sub, EpdFontFamily::REGULAR);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - sw) / 2, py + 92, sub, true);
+
+  const char* hint = "Hold OK: Open Special Egg";
+  const int hw = renderer.getTextWidth(UI_10_FONT_ID, hint, EpdFontFamily::REGULAR);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - hw) / 2, py + 118, hint, true);
+}
+
+void FishPetActivity::drawBadgesOverlay(const fishpet::AquariumLayout& layout) const {
+  if (showingRarePreview_ && fishpet::isRareUnlocked(pet_, badgeCursor_)) {
+    const int panelW = std::min(layout.tankW - 36, 350);
+    const int panelH = 224;
+    const int px = layout.tankX + (layout.tankW - panelW) / 2;
+    const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
+    renderer.fillRoundedRect(px, py, panelW, panelH, 12, Color::White);
+    renderer.drawRoundedRect(px, py, panelW, panelH, 3, 12, true);
+    renderer.drawRoundedRect(px + 5, py + 5, panelW - 10, panelH - 10, 1, 9, true);
+
+    const char* name = fishpet::rareItemName(badgeCursor_);
+    const int nw = renderer.getTextWidth(UI_12_FONT_ID, name, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, px + (panelW - nw) / 2, py + 14, name, true, EpdFontFamily::BOLD);
+
+    const auto& sp = fishart::rareSprite(badgeCursor_);
+    int scale = 2;
+    while (scale > 1 && (sp.width * scale > panelW - 44 || sp.height * scale > 104)) --scale;
+    const int sx = px + (panelW - sp.width * scale) / 2;
+    const int sy = py + 46 + (104 - sp.height * scale) / 2;
+    fishart::drawOutlinedPackedSprite(renderer, sp, sx, sy, scale, false);
+
+    const char* vis = fishpet::isRareVisible(pet_, badgeCursor_) ? "Shown in tank" : "Hidden from tank";
+    const int vw = renderer.getTextWidth(UI_10_FONT_ID, vis, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, px + (panelW - vw) / 2, py + panelH - 54, vis, true, EpdFontFamily::BOLD);
+
+    const char* hint = "OK: Show/Hide | Back: List";
+    const int hw = renderer.getTextWidth(UI_10_FONT_ID, hint, EpdFontFamily::REGULAR);
+    renderer.drawText(UI_10_FONT_ID, px + (panelW - hw) / 2, py + panelH - 28, hint, true);
+    return;
+  }
+
+  const int panelW = std::min(layout.tankW - 10, 444);
+  const int panelH = std::min(layout.sandTop - layout.waterTop - 6, 376);
+  const int px = layout.tankX + (layout.tankW - panelW) / 2;
+  const int py = layout.waterTop + (layout.sandTop - layout.waterTop - panelH) / 2;
+
+  renderer.fillRoundedRect(px, py, panelW, panelH, 10, Color::White);
+  renderer.drawRoundedRect(px, py, panelW, panelH, 2, 10, true);
+
+  char hdr[64];
+  std::snprintf(hdr, sizeof(hdr), "Badges %u/%u | Rare %u/%u", unsigned(fishpet::unlockedBadgeCount(pet_)),
+                unsigned(fishpet::kBadgeCount), unsigned(fishpet::unlockedRareCount(pet_)),
+                unsigned(fishpet::kRareCount));
+  const int hw = renderer.getTextWidth(UI_10_FONT_ID, hdr, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - hw) / 2, py + 8, hdr, true, EpdFontFamily::BOLD);
+  renderer.fillRect(px + 12, py + 32, panelW - 24, 1, true);
+
+  int ly = py + 38;
+  const int rowStep = std::max(18, (panelH - 76) / fishpet::kBadgeCount);
+  for (uint8_t i = 0; i < fishpet::kBadgeCount; ++i) {
+    const bool got = fishpet::isBadgeUnlocked(pet_, i);
+    const bool gotRare = fishpet::isRareUnlocked(pet_, i);
+    const bool vis = fishpet::isRareVisible(pet_, i);
+    if (i == badgeCursor_) {
+      renderer.drawRoundedRect(px + 6, ly - 1, panelW - 12, rowStep - 1, 1, 4, true);
+    }
+    char line[72];
+    if (got) {
+      std::snprintf(line, sizeof(line), "[x] %s", fishpet::badgeName(i));
+    } else {
+      uint32_t target = 1;
+      const uint32_t cur = fishpet::badgeProgress(statsSnap_, i, &target);
+      std::snprintf(line, sizeof(line), "[ ] %s (%lu/%lu)", fishpet::badgeName(i), static_cast<unsigned long>(cur),
+                    static_cast<unsigned long>(target));
+    }
+    renderer.drawText(UI_10_FONT_ID, px + 12, ly, line, true, EpdFontFamily::REGULAR);
+    char rbuf[36];
+    if (gotRare) {
+      std::snprintf(rbuf, sizeof(rbuf), "%s%s", fishpet::rareItemName(i), vis ? "" : " (off)");
+    } else {
+      std::snprintf(rbuf, sizeof(rbuf), "???");
+    }
+    const int rw = renderer.getTextWidth(UI_10_FONT_ID, rbuf, gotRare ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    renderer.drawText(UI_10_FONT_ID, px + panelW - 12 - rw, ly, rbuf, true,
+                      gotRare ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    ly += rowStep;
+  }
+
+  const char* dismiss = "OK: Toggle | Right: Preview | Back: Close";
+  const int dw = renderer.getTextWidth(UI_10_FONT_ID, dismiss, EpdFontFamily::REGULAR);
+  renderer.drawText(UI_10_FONT_ID, px + (panelW - dw) / 2, py + panelH - 28, dismiss, true);
+}
+
+void FishPetActivity::initRareActors(const fishpet::AquariumLayout& layout) {
+  const int fullMinY = layout.waterTop + 14;
+  for (uint8_t r = 0; r < fishpet::kRareFishCount; ++r) {
+    const auto& sp = fishart::rareSprite(r);
+    const int minX = layout.tankX + 10;
+    const int maxX = std::max(minX, layout.tankX + layout.tankW - 10 - sp.width);
+    const int spanX = std::max(1, maxX - minX + 1);
+    const int fullMaxY = std::max(fullMinY, layout.sandTop - sp.height - 4);
+    rareActors_[r].x = minX + ((static_cast<int>(r) * 73 + 29) % spanX);
+    if (r == fishpet::RareKuhliLoach || r == fishpet::RareHillstreamLoach || r == fishpet::RareGoby ||
+        r == fishpet::RareAxolotl) {
+      rareActors_[r].y = fullMaxY;
+      rareActors_[r].vx = (r & 1) ? -5 : 5;
+      rareActors_[r].vy = 0;
+    } else if (r == fishpet::RareAngelfish) {
+      rareActors_[r].y = fullMinY + (fullMaxY - fullMinY) * 28 / 100;
+      rareActors_[r].vx = 4;
+      rareActors_[r].vy = 1;
+    } else if (r == fishpet::RareGlassCatfish) {
+      rareActors_[r].y = fullMinY + (fullMaxY - fullMinY) * 44 / 100;
+      rareActors_[r].vx = -3;
+      rareActors_[r].vy = 1;
+    } else {
+      // Baby Turtle cruises mid-water and gently bobs toward the surface.
+      rareActors_[r].y = fullMinY + (fullMaxY - fullMinY) * 36 / 100;
+      rareActors_[r].vx = 4;
+      rareActors_[r].vy = -2;
+    }
+  }
+}
+
+void FishPetActivity::updateRareActors(const fishpet::AquariumLayout& layout, bool awake) {
+  if (!awake) return;
+  auto bounce = [](int& pos, int& vel, int lo, int hi) {
+    if (pos < lo) {
+      pos = lo;
+      vel = std::abs(vel);
+    } else if (pos > hi) {
+      pos = hi;
+      vel = -std::abs(vel);
+    }
+  };
+  const int fullMinY = layout.waterTop + 12;
+  for (uint8_t r = 0; r < fishpet::kRareFishCount; ++r) {
+    if (!fishpet::isRareVisible(pet_, r)) continue;
+    const auto& sp = fishart::rareSprite(r);
+    const int minX = layout.tankX + 10;
+    const int maxX = std::max(minX, layout.tankX + layout.tankW - 10 - sp.width);
+    const int fullMaxY = std::max(fullMinY, layout.sandTop - sp.height - 4);
+    RareActor& a = rareActors_[r];
+    if (r == fishpet::RareGoby) {
+      // Cute goby hops between resting spots every other frame.
+      if ((animFrame_ & 1) == 0) a.x += a.vx * 2;
+      a.y = fullMaxY;
+      bounce(a.x, a.vx, minX, maxX);
+    } else if (r == fishpet::RareHillstreamLoach) {
+      // Hillstream Loach clings to side glass walls for a beat, then glides across the bottom.
+      if ((animFrame_ % 8) < 2 && (a.x <= minX + 4 || a.x >= maxX - 4)) {
+        a.y = std::max(fullMinY + 24, a.y - 4);
+      } else {
+        a.x += a.vx;
+        a.y = fullMaxY;
+        bounce(a.x, a.vx, minX, maxX);
+      }
+    } else if (r == fishpet::RareKuhliLoach || r == fishpet::RareAxolotl) {
+      a.x += a.vx;
+      a.y = fullMaxY;
+      bounce(a.x, a.vx, minX, maxX);
+    } else if (r == fishpet::RareTurtle) {
+      // Baby Turtle cruises upper-mid water and surfaces periodically for air.
+      a.x += a.vx;
+      a.y += a.vy;
+      bounce(a.x, a.vx, minX, maxX);
+      bounce(a.y, a.vy, fullMinY, fullMinY + (fullMaxY - fullMinY) * 42 / 100);
+    } else if (r == fishpet::RareAngelfish) {
+      a.x += a.vx;
+      a.y += a.vy;
+      bounce(a.x, a.vx, minX, maxX);
+      bounce(a.y, a.vy, fullMinY + (fullMaxY - fullMinY) * 16 / 100, fullMinY + (fullMaxY - fullMinY) * 52 / 100);
+    } else {
+      a.x += a.vx;
+      a.y += a.vy;
+      bounce(a.x, a.vx, minX, maxX);
+      bounce(a.y, a.vy, fullMinY + (fullMaxY - fullMinY) * 34 / 100, fullMinY + (fullMaxY - fullMinY) * 66 / 100);
+    }
+  }
+}
+
+void FishPetActivity::openTankMenu() {
+  static char sSpecialLabel[36];
+  static char sBadgesLabel[36];
+  static char sPresetLabel[40];
+  static char sSubstrateLabel[44];
+  std::snprintf(sSpecialLabel, sizeof(sSpecialLabel), "Open Special Egg (%u)", unsigned(pet_.specialEggCount));
+  std::snprintf(sBadgesLabel, sizeof(sBadgesLabel), "Badges & Rare (%u/%u)",
+                unsigned(fishpet::unlockedRareCount(pet_)), unsigned(fishpet::kRareCount));
+  std::snprintf(sPresetLabel, sizeof(sPresetLabel), "Preset: %s",
+                fishpet::aquascapePresetName(fishpet::aquascapePreset(pet_)));
+  std::snprintf(sSubstrateLabel, sizeof(sSubstrateLabel), "Substrate: %s",
+                fishpet::substrateName(fishpet::substrateStyle(pet_)));
+  static const char* kOptions[9] = {
+      "Egg cadence: every 3 books",
+      "Egg cadence: every 5 books",
+      "Egg cadence: every 10 books",
+      "Refresh screen (de-ghost)",
+      "Tank info",
+      sSpecialLabel,
+      sBadgesLabel,
+      sPresetLabel,
+      sSubstrateLabel,
+  };
+  tankMenu_.setCancelCallback([this] { lastInputAt_ = millis(); });
+  tankMenu_.show("Tank Menu", kOptions, 9, fishpet::eggCadenceIndex(pet_), [this](int idx) {
+    if (idx == 3) {
+      manualFullRefresh_ = true;
+      statusMsg_ = "Screen refreshed";
+      statusUntil_ = millis() + kStatusMs;
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    if (idx == 4) {
+      showingTankInfo_ = true;
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    if (idx == 5) {
+      openSpecialBlindBox();
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    if (idx == 6) {
+      showingBadges_ = true;
+      showingRarePreview_ = false;
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    if (idx == 7) {
+      const uint8_t p = fishpet::cycleAquascapePreset(pet_);
+      char msg[48];
+      std::snprintf(msg, sizeof(msg), "Preset: %s", fishpet::aquascapePresetName(p));
+      statusMsg_ = msg;
+      statusUntil_ = millis() + kStatusMs;
+      dirty_ = true;
+      saveStateNow();
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    if (idx == 8) {
+      const uint8_t s = fishpet::cycleSubstrateStyle(pet_);
+      char msg[48];
+      std::snprintf(msg, sizeof(msg), "Substrate: %s", fishpet::substrateName(s));
+      statusMsg_ = msg;
+      statusUntil_ = millis() + kStatusMs;
+      dirty_ = true;
+      saveStateNow();
+      lastInputAt_ = lastStepAt_ = millis();
+      return;
+    }
+    fishpet::setEggCadence(pet_, static_cast<uint8_t>(idx));
+    uint32_t completedBooks = 0;
+    const uint8_t newEggs = fishpet::collectReadingEggs(pet_, &completedBooks);
+    refreshEggStatus(completedBooks);
+    dirty_ = true;
+    saveStateNow();
+    char msg[80];
+    std::snprintf(msg, sizeof(msg), "Egg cadence: every %u books", unsigned(fishpet::eggCadenceBooks(pet_)));
+    statusMsg_ = msg;
+    if (newEggs > 0) {
+      char suffix[24];
+      std::snprintf(suffix, sizeof(suffix), " (+%u egg%s)", unsigned(newEggs), (newEggs == 1) ? "" : "s");
+      statusMsg_ += suffix;
+    }
+    statusUntil_ = millis() + kStatusMs;
+    lastInputAt_ = lastStepAt_ = millis();
+  });
+  paused_ = false;
+  statusMsg_.clear();
+  statusUntil_ = 0;
+  lastInputAt_ = lastStepAt_ = millis();
+  requestUpdate();
+}
+
+void FishPetActivity::refreshEggStatus(uint32_t completedBooks) {
+  eggCadenceBooks_ = fishpet::eggCadenceBooks(pet_);
+  if (pet_.eggCount >= fishpet::kMaxPendingMysteryEggs) {
+    eggsFull_ = true;
+    eggProgressBooks_ = 0;
+    return;
+  }
+  eggsFull_ = false;
+  uint32_t since = (completedBooks > pet_.lastBooksCount) ? completedBooks - pet_.lastBooksCount : 0;
+  if (since > eggCadenceBooks_) since = eggCadenceBooks_;
+  eggProgressBooks_ = static_cast<uint8_t>(since);
 }
 
 void FishPetActivity::initActorsForLayout() {
@@ -431,6 +953,7 @@ void FishPetActivity::initActorsForLayout() {
   snailX_ = layout.tankX + 180;
   bubbleY_ = layout.sandTop - 30;
   initCommunity();
+  initRareActors(layout);
   clampActorsToLayout();
 }
 
@@ -562,18 +1085,44 @@ void FishPetActivity::updateCommunity(const fishpet::AquariumLayout& layout, uns
 
     if (group.kind == fishpet::GroupKind::BottomGrazer) {
       // The whole Corydoras group follows the shared surface-trip cycle from
-      // its creation time; on the sand it crawls horizontally as a pair.
+      // its creation time; on the sand it crawls horizontally as a pair and
+      // gently forages toward waste spots when present.
       const uint32_t elapsed = static_cast<uint32_t>(nowMs - group.bornMs);
       const uint8_t depth = fishpet::coryDepthPercent(elapsed);
       group.y = fullMinY + ((fullMaxY - fullMinY) * static_cast<int>(depth) + 50) / 100;
+      if (pet_.waste > 0 && depth >= 90) {
+        const int targetX = layout.tankX + 135;
+        const int dx = targetX - (group.x + sw / 2);
+        if (std::abs(dx) > 12) group.vx = (dx > 0) ? std::abs(group.vx) : -std::abs(group.vx);
+      }
       group.x += group.vx;
       bounce(group.x, group.vx, minX, maxX);
     } else if (group.species == fishpet::Pufferfish && pufferPuffFrames_ > 0) {
       // Hover in place while bloated before resuming normal swim.
       group.y = clampInt(group.y, fullMinY, fullMaxY);
+    } else if (foodX_ >= 0 && foodY_ >= 0 && group.species != fishpet::Pufferfish) {
+      // Feeding frenzy: community fish dart toward falling flakes.
+      const int dx = foodX_ - (group.x + sw / 2);
+      const int dy = foodY_ - (group.y + sh / 2);
+      const int speed = std::max(3, std::min(7, static_cast<int>(profile.speed)));
+      if (std::abs(dx) > 6) {
+        const int stepX = (dx > 0) ? speed : -speed;
+        group.x += stepX;
+        group.vx = stepX;
+      }
+      if (std::abs(dy) > 6) {
+        const int stepY = (dy > 0) ? std::max(2, speed / 2) : -std::max(2, speed / 2);
+        group.y += stepY;
+      }
+      bounce(group.x, group.vx, minX, maxX);
     } else {
       const int bandMinY = fullMinY + ((fullMaxY - fullMinY) * profile.minDepthPct + 50) / 100;
       const int bandMaxY = fullMinY + ((fullMaxY - fullMinY) * profile.maxDepthPct + 50) / 100;
+      if (group.species == fishpet::Catfish && pet_.waste > 0) {
+        const int targetX = layout.tankX + 135;
+        const int dx = targetX - (group.x + sw / 2);
+        if (std::abs(dx) > 16) group.vx = (dx > 0) ? std::abs(group.vx) : -std::abs(group.vx);
+      }
       group.x += group.vx;
       group.y += group.vy;
       bounce(group.x, group.vx, minX, maxX);
@@ -655,6 +1204,7 @@ void FishPetActivity::updateActors() {
   }
 
   updateCommunity(layout, millis(), !sleeping_);
+  updateRareActors(layout, !sleeping_);
 
   // Trigger pufferfish bloat when startled by close main-fish pass or periodic puff.
   if (!sleeping_ && pet_.growth > fishpet::Egg && pufferPuffFrames_ == 0 && pufferCooldown_ == 0) {
@@ -884,6 +1434,10 @@ void FishPetActivity::drawToolbar(const fishpet::AquariumLayout& layout) {
         const int badgeW = renderer.getTextWidth(UI_10_FONT_ID, badge, EpdFontFamily::BOLD);
         renderer.drawText(UI_10_FONT_ID, sx + slotW - badgeW - 2, toolY + 2, badge, fg, EpdFontFamily::BOLD);
       }
+      if (pet_.specialEggCount > 0) {
+        // Tiny corner dot signals unopened Special Blind-Box Egg(s).
+        renderer.fillRoundedRect(sx + 4, toolY + 4, 7, 7, 3, fg ? Color::Black : Color::White);
+      }
     } else if (i == fishpet::Fresh) {
       // Egg + plus glyph for starting a fresh tank.
       const int ix = sx + (slotW - 20) / 2;
@@ -904,10 +1458,10 @@ void FishPetActivity::drawSpeciesChooser() {
   const int H = renderer.getScreenHeight();
   renderer.clearScreen(0xFF);
 
-  renderer.drawText(UI_12_FONT_ID, 20, 36, "Choose Your Fish", true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 20, 32, "Choose Your Fish", true, EpdFontFamily::BOLD);
   char subtitle[96];
-  fitTextToBuffer(renderer, UI_10_FONT_ID, "Same species for life. Care grows it from Egg to Elder.", W - 40,
-                  EpdFontFamily::REGULAR, subtitle, sizeof(subtitle));
+  fitTextToBuffer(renderer, UI_10_FONT_ID, "Same species for life: Egg to Elder.", W - 40, EpdFontFamily::REGULAR,
+                  subtitle, sizeof(subtitle));
   renderer.drawText(UI_10_FONT_ID, 20, 68, subtitle, true);
 
   const int cardX = 20;
@@ -962,15 +1516,15 @@ void FishPetActivity::render(RenderLock&&) {
   renderer.clearScreen(0xFF);
 
   GUI.drawDisplayStatusBar(renderer, UITheme::getHeaderRect(renderer, 0).y);
-  renderer.drawText(UI_12_FONT_ID, 20, 30, "Virtual Aquarium", true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 20, 26, "Virtual Aquarium", true, EpdFontFamily::BOLD);
   char header[48];
   std::snprintf(header, sizeof(header), "%s | %s", fishpet::speciesName(pet_.species),
                 fishpet::growthName(pet_.growth));
   char fittedHeader[48];
   fitTextToBuffer(renderer, UI_10_FONT_ID, header, W - 200, EpdFontFamily::BOLD, fittedHeader, sizeof(fittedHeader));
   const int headerW = renderer.getTextWidth(UI_10_FONT_ID, fittedHeader, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, W - 20 - headerW, 36, fittedHeader, true, EpdFontFamily::BOLD);
-  fishpet::drawGrowthPips(renderer, 20, 52, pet_.growth);
+  renderer.drawText(UI_10_FONT_ID, W - 20 - headerW, 30, fittedHeader, true, EpdFontFamily::BOLD);
+  fishpet::drawGrowthPips(renderer, 20, 58, pet_.growth);
 
   const uint8_t rank = fishpet::rankForCare(pet_.carePoints);
   const fishpet::AquariumCrew crew{shrimpX_, shrimpVx_, snailX_, snailVx_};
@@ -994,6 +1548,12 @@ void FishPetActivity::render(RenderLock&&) {
                std::max(layout.waterTop + 10, bubbleY_ - 26), 6);
   }
   if (foodX_ >= 0 && foodY_ >= 0) {
+    if (foodY_ < layout.waterTop + 36) {
+      // Water-surface ripple where flakes hit the tank top.
+      const int rw = 18 + (foodY_ - layout.waterTop);
+      renderer.drawLine(foodX_ - rw, layout.waterTop + 2, foodX_ + rw, layout.waterTop + 2, 1, true);
+      renderer.drawLine(foodX_ - rw / 2, layout.waterTop + 5, foodX_ + rw / 2, layout.waterTop + 5, 1, true);
+    }
     const int drift = (animFrame_ & 1) ? 2 : -2;
     renderer.fillRect(foodX_ - 2 + drift, foodY_ - 2, 5, 5, true);
     renderer.fillRect(foodX_ + 8 - drift, foodY_ - 10, 4, 4, true);
@@ -1038,6 +1598,21 @@ void FishPetActivity::render(RenderLock&&) {
     const GroupRuntime& group = groups_[gi];
     fishpet::drawTankFishGroup(renderer, pet_, group.species, group.count, group.kind, group.x, group.y, group.vx,
                                animFrame_, layout, puffedNow);
+  }
+
+  for (uint8_t r = 0; r < fishpet::kRareFishCount; ++r) {
+    if (!fishpet::isRareVisible(pet_, r)) continue;
+    const auto& sp = fishart::rareSprite(r);
+    const RareActor& a = rareActors_[r];
+    const int bob = (r == fishpet::RareGoby && (animFrame_ & 1)) ? -4 : ((animFrame_ + r) & 1 ? -1 : 1);
+    fishart::drawOutlinedPackedSprite(renderer, sp, a.x, a.y + bob, 1, a.vx < 0);
+    // Baby Turtle releases a tiny air bubble when breathing near the surface.
+    if (r == fishpet::RareTurtle && a.y < layout.waterTop + 34) {
+      const int bx = a.x + (a.vx < 0 ? 4 : sp.width - 4);
+      const int by = std::max(layout.waterTop + 6, a.y - 6 - ((animFrame_ & 1) ? 4 : 0));
+      renderer.fillRoundedRect(bx, by, 5, 5, 2, Color::Black);
+      renderer.fillRoundedRect(bx + 1, by + 1, 3, 3, 1, Color::White);
+    }
   }
 
   // Behavior indicators.
@@ -1112,7 +1687,7 @@ void FishPetActivity::render(RenderLock&&) {
   }
   char fittedInfo1[96];
   fitTextToBuffer(renderer, UI_10_FONT_ID, info1, W - 48, EpdFontFamily::REGULAR, fittedInfo1, sizeof(fittedInfo1));
-  renderer.drawText(UI_10_FONT_ID, 24, layout.infoY, fittedInfo1, true);
+  renderer.drawText(UI_10_FONT_ID, 24, layout.infoY + 2, fittedInfo1, true);
 
   const uint64_t nowSec = currentEpoch();
   const uint32_t today = nowSec ? static_cast<uint32_t>(nowSec / 86400ULL) : 0;
@@ -1124,7 +1699,21 @@ void FishPetActivity::render(RenderLock&&) {
                 unsigned(fishpet::kDailyToolXpCap), age, fishpet::sleepModeLabel(pet_.sleepMode));
   char fittedInfo2[96];
   fitTextToBuffer(renderer, UI_10_FONT_ID, info2, W - 48, EpdFontFamily::REGULAR, fittedInfo2, sizeof(fittedInfo2));
-  renderer.drawText(UI_10_FONT_ID, 24, layout.infoY + 18, fittedInfo2, true);
+  renderer.drawText(UI_10_FONT_ID, 24, layout.infoY + 24, fittedInfo2, true);
+
+  char eggInfo[80];
+  if (pet_.specialEggCount > 0) {
+    std::snprintf(eggInfo, sizeof(eggInfo), "Special Egg x%u! Hold Confirm: Menu", unsigned(pet_.specialEggCount));
+  } else if (eggsFull_) {
+    std::snprintf(eggInfo, sizeof(eggInfo), "Eggs full | Hold Confirm: Menu");
+  } else {
+    std::snprintf(eggInfo, sizeof(eggInfo), "Next egg %u/%u | Hold Confirm: Menu", unsigned(eggProgressBooks_),
+                  unsigned(eggCadenceBooks_));
+  }
+  char fittedEggInfo[80];
+  fitTextToBuffer(renderer, UI_10_FONT_ID, eggInfo, W - 48, EpdFontFamily::REGULAR, fittedEggInfo,
+                  sizeof(fittedEggInfo));
+  renderer.drawText(UI_10_FONT_ID, 24, layout.infoY + 46, fittedEggInfo, true);
 
   char eggHint[20];
   const char* toolHint = fishpet::toolName(toolIdx_);
@@ -1135,10 +1724,27 @@ void FishPetActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels("Exit", toolHint, "Prev", "Next");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
+  if (rareRevealFrames_ > 0 && rareRevealItem_ < fishpet::kRareCount) {
+    drawRareReveal(layout);
+  } else if (badgePopupFrames_ > 0 && badgePopupMask_ != 0) {
+    drawBadgeUnlockPopup(layout);
+  }
+  if (showingBadges_) {
+    drawBadgesOverlay(layout);
+  }
+  if (showingTankInfo_) {
+    drawTankInfoOverlay(layout);
+  }
+  if (tankMenu_.processRender(renderer, mappedInput)) return;
   presentFrame();
 }
 
 void FishPetActivity::presentFrame() {
+  if (manualFullRefresh_) {
+    manualFullRefresh_ = false;
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+    return;
+  }
   // The aquarium is a live animation: never interrupt it with a HALF/FULL
   // waveform. Partial FAST updates only, including entry, Clean and pause.
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -1149,6 +1755,65 @@ void FishPetActivity::loop() {
   const unsigned long now = millis();
 
   if (now < ignoreInputUntil_) return;
+
+  if (tankMenu_.handleInput(mappedInput, [this] { requestUpdate(); })) {
+    lastInputAt_ = now;
+    return;
+  }
+  if (showingBadges_) {
+    if (mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::PageBack)) {
+      if (!showingRarePreview_) badgeCursor_ = (badgeCursor_ + fishpet::kBadgeCount - 1) % fishpet::kBadgeCount;
+      lastInputAt_ = now;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(B::Down) || mappedInput.wasReleased(B::PageForward)) {
+      if (!showingRarePreview_) badgeCursor_ = (badgeCursor_ + 1) % fishpet::kBadgeCount;
+      lastInputAt_ = now;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(B::Confirm)) {
+      if (fishpet::isRareUnlocked(pet_, badgeCursor_)) {
+        fishpet::toggleRareVisible(pet_, badgeCursor_);
+        dirty_ = true;
+        saveStateNow();
+      }
+      lastInputAt_ = now;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(B::Right)) {
+      if (fishpet::isRareUnlocked(pet_, badgeCursor_)) showingRarePreview_ = !showingRarePreview_;
+      lastInputAt_ = now;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(B::Back) || mappedInput.wasReleased(B::Left)) {
+      if (showingRarePreview_) {
+        showingRarePreview_ = false;
+      } else {
+        showingBadges_ = false;
+        manualFullRefresh_ = true;
+      }
+      lastInputAt_ = now;
+      ignoreInputUntil_ = now + 200UL;
+      requestUpdate();
+    }
+    return;
+  }
+  if (showingTankInfo_) {
+    if (mappedInput.wasReleased(B::Back) || mappedInput.wasReleased(B::Confirm) || mappedInput.wasReleased(B::Left) ||
+        mappedInput.wasReleased(B::Right) || mappedInput.wasReleased(B::Up) || mappedInput.wasReleased(B::Down) ||
+        mappedInput.wasReleased(B::PageBack) || mappedInput.wasReleased(B::PageForward)) {
+      showingTankInfo_ = false;
+      manualFullRefresh_ = true;
+      lastInputAt_ = now;
+      ignoreInputUntil_ = now + 200UL;
+      requestUpdate();
+    }
+    return;
+  }
+  if (!choosingSpecies_ && mappedInput.isPressed(B::Confirm) && mappedInput.getHeldTime() >= kTankMenuHoldMs) {
+    if (!tankMenuHoldHandled_) {
+      tankMenuHoldHandled_ = true;
+      openTankMenu();
+    }
+    return;
+  }
+  if (!mappedInput.isPressed(B::Confirm)) tankMenuHoldHandled_ = false;
 
   if (mappedInput.wasReleased(B::Back)) {
     finish();
@@ -1221,7 +1886,8 @@ void FishPetActivity::loop() {
   }
 
   const bool effectActive = (foodX_ >= 0) || (toyX_ >= 0) || (heartFrames_ > 0) || (celebrateFrames_ > 0) ||
-                            (filterFrames_ > 0) || (cleanFrames_ > 0) || (hatchFrames_ > 0);
+                            (filterFrames_ > 0) || (cleanFrames_ > 0) || (hatchFrames_ > 0) ||
+                            (rareRevealFrames_ > 0) || (badgePopupFrames_ > 0);
   if (!paused_ && (now - lastInputAt_ >= kPauseAfterMs) && !effectActive) {
     paused_ = true;
     statusMsg_ = "Paused (press any key)";
@@ -1262,6 +1928,20 @@ void FishPetActivity::loop() {
     }
     if (hatchFrames_ > 0) {
       --hatchFrames_;
+    }
+    if (rareRevealFrames_ > 0) {
+      --rareRevealFrames_;
+      if (rareRevealFrames_ == 0) {
+        rareRevealItem_ = fishpet::RareUnset;
+        manualFullRefresh_ = true;
+      }
+    }
+    if (badgePopupFrames_ > 0) {
+      --badgePopupFrames_;
+      if (badgePopupFrames_ == 0) {
+        badgePopupMask_ = 0;
+        manualFullRefresh_ = true;
+      }
     }
     updateActors();
     requestUpdate();

@@ -18,7 +18,11 @@ bool savePetStateToFile(const PetState& state);
 bool deletePetStateFile();
 // Award reading-milestone eggs using completed books from aggregated reading
 // stats. Returns the number of new eggs added (may be 0).
-uint8_t collectReadingEggs(PetState& state);
+uint8_t collectReadingEggs(PetState& state, uint32_t* completedBooks = nullptr);
+// Evaluate the 11 reading badges against aggregated stats and award one
+// Special Blind-Box Egg per newly unlocked badge.
+ReadingStatsSnapshot loadReadingStatsSnapshot();
+uint8_t collectReadingBadges(PetState& state, uint16_t* outNewMask = nullptr, ReadingStatsSnapshot* outStats = nullptr);
 // Clear eggs/bonus tankmates and establish a baseline at the current completed
 // book count (used by Start Fresh).
 void resetReadingEggs(PetState& state);

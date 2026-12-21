@@ -287,11 +287,11 @@ static void testSerializationAndMigration() {
   for (int i = 0; i < kToolXpToolCount; ++i) s.toolLastXpSec[i] = 1700000000U + i;
   s.eggCount = 4;
   s.bonusTankmates = static_cast<uint8_t>((1u << NeonTetra) | (1u << Guppy));
-  s.eggFlags = kEggFlagInitialized;
+  s.eggFlags = static_cast<uint8_t>(kEggFlagInitialized | (2u << kEggCadenceShift));
   s.lastBooksCount = 1234;
   uint8_t buf[kPersistedStateSize];
   CHECK(serializePetState(s, buf, sizeof(buf)) == kPersistedStateSize);
-  CHECK(std::memcmp(buf, kMagicV3, 4) == 0);
+  CHECK(std::memcmp(buf, kMagicV4, 4) == 0);
   PetState out;
   bool migrated = true;
   CHECK(deserializePetState(buf, sizeof(buf), out, &migrated));
@@ -388,6 +388,14 @@ static void testSerializationAndMigration() {
 
 static void testReadingEggs() {
   PetState s;
+  CHECK(eggCadenceIndex(s) == 0 && eggCadenceBooks(s) == 3);
+  setEggCadence(s, 1);
+  CHECK(eggCadenceIndex(s) == 1 && eggCadenceBooks(s) == 5);
+  setEggCadence(s, 2);
+  CHECK(eggCadenceIndex(s) == 2 && eggCadenceBooks(s) == 10);
+  setEggCadence(s, 3);
+  CHECK(eggCadenceIndex(s) == 2 && eggCadenceBooks(s) == 10);
+  s = PetState{};
   CHECK((s.eggFlags & kEggFlagInitialized) == 0);
   CHECK(awardReadingEggs(s, 2) == 0);
   CHECK(s.eggCount == 0);
@@ -423,6 +431,26 @@ static void testReadingEggs() {
   CHECK(capped.eggCount == kMaxPendingMysteryEggs);
   CHECK(capped.lastBooksCount == 30);
 
+  PetState fiveBook;
+  fiveBook.eggFlags = kEggFlagInitialized;
+  setEggCadence(fiveBook, 1);
+  CHECK(awardReadingEggs(fiveBook, 9) == 1);
+  CHECK(fiveBook.eggCount == 1 && fiveBook.lastBooksCount == 5);
+  CHECK(awardReadingEggs(fiveBook, 14) == 1);
+  CHECK(fiveBook.eggCount == 2 && fiveBook.lastBooksCount == 10);
+
+  PetState tenBook;
+  tenBook.eggFlags = kEggFlagInitialized;
+  setEggCadence(tenBook, 2);
+  CHECK(awardReadingEggs(tenBook, 9) == 0);
+  CHECK(awardReadingEggs(tenBook, 19) == 1);
+  CHECK(tenBook.eggCount == 1 && tenBook.lastBooksCount == 10);
+
+  PetState backfillTen;
+  setEggCadence(backfillTen, 2);
+  CHECK(awardReadingEggs(backfillTen, 100) == kInitialMysteryEggBackfillCap);
+  CHECK(backfillTen.eggCount == kInitialMysteryEggBackfillCap && backfillTen.lastBooksCount == 100);
+
   PetState masks;
   masks.bonusTankmates = static_cast<uint8_t>((1u << Guppy) | (1u << Betta));
   CHECK(hasBonusTankmate(masks, Guppy));
@@ -450,6 +478,81 @@ static void testSleepModes() {
   CHECK(m == SleepOff);
 }
 
+static void testBadgesAndRareBlindBox() {
+  PetState s = makeReady(Goldfish);
+  ReadingStatsSnapshot empty;
+  CHECK(awardReadingBadges(s, empty) == 0);
+  CHECK(unlockedBadgeCount(s) == 0 && s.specialEggCount == 0);
+
+  ReadingStatsSnapshot mid;
+  mid.completedBooks = 2;       // First Finish
+  mid.totalPagesTurned = 500;   // Steady Reader
+  mid.totalReadingSeconds = 5UL * 3600UL;  // Deep Session
+  mid.longestReadingStreak = 7; // Week Streak
+  CHECK(awardReadingBadges(s, mid) == 4);
+  CHECK(unlockedBadgeCount(s) == 4 && s.specialEggCount == 4);
+  // Re-evaluating same stats awards nothing twice.
+  CHECK(awardReadingBadges(s, mid) == 0 && s.specialEggCount == 4);
+
+  // Open all 4 special eggs -> 4 distinct rare items unlocked.
+  for (int i = 0; i < 4; ++i) {
+    const uint8_t item = openSpecialEgg(s, static_cast<uint32_t>(i * 7 + 3));
+    CHECK(item < kRareCount);
+    CHECK(isRareUnlocked(s, item));
+  }
+  CHECK(s.specialEggCount == 0 && unlockedRareCount(s) == 4);
+
+  // Unlock all remaining badges & verify fallback +10 Care when all 11 rares are owned.
+  ReadingStatsSnapshot all;
+  all.completedBooks = 20;
+  all.totalPagesTurned = 3000;
+  all.totalReadingSeconds = 50UL * 3600UL;
+  all.longestReadingStreak = 35;
+  CHECK(awardReadingBadges(s, all) == 7);
+  CHECK(unlockedBadgeCount(s) == kBadgeCount && s.specialEggCount == 7);
+  for (int i = 0; i < 7; ++i) {
+    const uint8_t item = openSpecialEgg(s, static_cast<uint32_t>(i));
+    CHECK(item < kRareCount);
+  }
+  // Open all 11 special eggs -> all 11 rare items unlocked, then extra egg unlocks
+  // endgame substrate + awards +10 Care.
+  CHECK(unlockedRareCount(s) == kRareCount && s.specialEggCount == 0);
+  CHECK(substrateUnlockCount(s) == 1);
+  s.specialEggCount = 1;
+  const uint32_t careBefore = s.carePoints;
+  bool unlockedSub = false;
+  CHECK(openSpecialEgg(s, 0, &unlockedSub) == RareUnset);
+  CHECK(unlockedSub);
+  CHECK(substrateUnlockCount(s) == 2 && substrateStyle(s) == SubstrateDarkGravel);
+  CHECK(s.carePoints == careBefore + kSpecialEggTreatCare);
+
+  // Loadout visibility toggle & Aquascape preset cycling.
+  CHECK(isRareVisible(s, RareTorii));
+  toggleRareVisible(s, RareTorii);
+  CHECK(!isRareVisible(s, RareTorii));
+  CHECK(cycleAquascapePreset(s) == PresetZen);
+  CHECK(isRareVisible(s, RareTorii) && !isRareVisible(s, RareAmphora));
+
+  // Round-trip FSH4 serialization preserves badges, rare unlocks, hidden mask,
+  // tankStyleBits (substrate + preset), and special egg count.
+  s.specialEggCount = 3;
+  uint8_t buf[kPersistedStateSize];
+  CHECK(serializePetState(s, buf, sizeof(buf)) == kPersistedStateSize);
+  CHECK(std::memcmp(buf, kMagicV4, 4) == 0);
+  PetState out;
+  bool migrated = false;
+  CHECK(deserializePetState(buf, sizeof(buf), out, &migrated));
+  CHECK(!migrated);
+  CHECK(out.unlockedBadgesMask == s.unlockedBadgesMask);
+  CHECK(out.rareUnlocksMask == s.rareUnlocksMask);
+  CHECK(out.rareHiddenMask == s.rareHiddenMask);
+  CHECK(out.tankStyleBits == s.tankStyleBits);
+  CHECK(out.specialEggCount == 3);
+  CHECK(aquascapePreset(out) == PresetZen);
+  CHECK(substrateStyle(out) == SubstrateDarkGravel);
+  CHECK(substrateUnlockCount(out) == 2);
+}
+
 int main() {
   testNamesAndTiers();
   testGrowthAndSpeciesInvariant();
@@ -458,6 +561,7 @@ int main() {
   testToolsAndCooldowns();
   testSerializationAndMigration();
   testReadingEggs();
+  testBadgesAndRareBlindBox();
   testSleepModes();
   if (failures != 0) {
     std::fprintf(stderr, "%d Fish Tank model test(s) failed\n", failures);

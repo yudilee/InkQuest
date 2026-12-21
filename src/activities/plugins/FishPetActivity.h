@@ -9,6 +9,7 @@
 #include "FishPetLayout.h"
 #include "FishPetState.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 
 class FishPetActivity final : public Activity {
  public:
@@ -55,6 +56,13 @@ class FishPetActivity final : public Activity {
   int fishVy_ = 4;
   GroupRuntime groups_[fishpet::kMaxGroups];
   uint8_t groupCount_ = 0;
+  struct RareActor {
+    int x = 0;
+    int y = 0;
+    int vx = 0;
+    int vy = 0;
+  };
+  RareActor rareActors_[fishpet::kRareFishCount];
 
   int shrimpX_ = 110;
   int shrimpVx_ = 5;
@@ -75,6 +83,21 @@ class FishPetActivity final : public Activity {
   uint8_t pufferCooldown_ = 0;
   uint8_t hatchFrames_ = 0;
   uint8_t hatchSpecies_ = fishpet::SpeciesUnset;
+  uint8_t rareRevealFrames_ = 0;
+  uint8_t rareRevealItem_ = fishpet::RareUnset;
+  OptionPopup tankMenu_;
+  bool tankMenuHoldHandled_ = false;
+  bool manualFullRefresh_ = false;
+  bool showingTankInfo_ = false;
+  bool showingBadges_ = false;
+  bool showingRarePreview_ = false;
+  uint8_t badgeCursor_ = 0;
+  uint16_t badgePopupMask_ = 0;
+  uint8_t badgePopupFrames_ = 0;
+  fishpet::ReadingStatsSnapshot statsSnap_{};
+  uint8_t eggProgressBooks_ = 0;
+  uint8_t eggCadenceBooks_ = fishpet::kBooksPerMysteryEgg;
+  bool eggsFull_ = false;
 
   std::string statusMsg_;
   unsigned long lastStepAt_ = 0;
@@ -94,6 +117,15 @@ class FishPetActivity final : public Activity {
   void resetTankToFresh();
   void hatchEgg();
   void drawHatchReveal(const fishpet::AquariumLayout& layout) const;
+  void openSpecialBlindBox();
+  void drawRareReveal(const fishpet::AquariumLayout& layout) const;
+  void openTankMenu();
+  void drawTankInfoOverlay(const fishpet::AquariumLayout& layout) const;
+  void drawBadgesOverlay(const fishpet::AquariumLayout& layout) const;
+  void drawBadgeUnlockPopup(const fishpet::AquariumLayout& layout) const;
+  void refreshEggStatus(uint32_t completedBooks);
+  void initRareActors(const fishpet::AquariumLayout& layout);
+  void updateRareActors(const fishpet::AquariumLayout& layout, bool awake);
   void initActorsForLayout();
   void clampActorsToLayout();
   void updateActors();

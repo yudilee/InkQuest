@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "FishPetRareSprites.h"
 #include "FishPetScenerySprites.h"
 #include "FishPetSprites.h"
 #include "FishPetStageSprites.h"
@@ -63,13 +64,33 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
     renderer.drawLine(x + 10, midY, x + 18, wy, 1, true);
   }
 
-  // Textured sandy seabed.
+  // Textured seabed using the active substrate style.
   renderer.drawLine(tankX + 6, sandTop, tankX + 140, sandTop - 4, 2, true);
   renderer.drawLine(tankX + 140, sandTop - 4, tankX + 290, sandTop + 2, 2, true);
   renderer.drawLine(tankX + 290, sandTop + 2, tankX + tankW - 6, sandTop - 4, 2, true);
-  for (int sy = sandTop + 4; sy < layout.footerY - 2; sy += 5) {
-    for (int sx = tankX + 12 + ((sy & 1) ? 4 : 0); sx < tankX + tankW - 12; sx += 9) {
-      renderer.fillRect(sx, sy, 2, 2, true);
+  const uint8_t subStyle = substrateStyle(pet);
+  if (subStyle == SubstrateDarkGravel) {
+    for (int sy = sandTop + 3; sy < layout.footerY - 2; sy += 4) {
+      for (int sx = tankX + 9 + ((sy & 1) ? 3 : 0); sx < tankX + tankW - 9; sx += 5) {
+        renderer.fillRect(sx, sy, 3, 2, true);
+      }
+    }
+  } else if (subStyle == SubstratePebbles) {
+    for (int sy = sandTop + 4; sy < layout.footerY - 4; sy += 8) {
+      for (int sx = tankX + 12 + (((sy / 8) & 1) ? 8 : 0); sx < tankX + tankW - 14; sx += 16) {
+        renderer.drawRoundedRect(sx, sy, 9, 5, 1, 2, true);
+      }
+    }
+  } else if (subStyle == SubstrateZenWhite) {
+    // Raked Zen garden lines across bright white sand.
+    for (int sy = sandTop + 6; sy < layout.footerY - 2; sy += 6) {
+      renderer.drawLine(tankX + 10, sy, tankX + tankW - 10, sy, 1, true);
+    }
+  } else {
+    for (int sy = sandTop + 4; sy < layout.footerY - 2; sy += 5) {
+      for (int sx = tankX + 12 + ((sy & 1) ? 4 : 0); sx < tankX + tankW - 12; sx += 9) {
+        renderer.fillRect(sx, sy, 2, 2, true);
+      }
     }
   }
 
@@ -77,6 +98,11 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
   // the final slate cave (8). Kept behind plants and fish.
   const int driftwoodX = tankX + 86;
   const int driftwoodY = sandTop - fishart::kDriftwoodArch.height + 2;
+  if (isRareVisible(pet, RareTorii)) {
+    // Badge rare Mini Torii Gate sits behind plants with clean breathing room left of the castle.
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kRareTorii, tankX + tankW * 64 / 100,
+                                      sandTop - fishart::kRareTorii.height + 3, 1, false);
+  }
   if (rank >= 4) {
     fishart::drawOutlinedPackedSprite(renderer, fishart::kDriftwoodArch, driftwoodX, driftwoodY, 1, false);
   }
@@ -135,6 +161,23 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
                                       sandTop - fishart::kPlantCrypt.height + 2, 1, false);
   }
 
+  // Plant pearling: tiny oxygen micro-bubbles rising from healthy plants when
+  // the tank light is ON and algae is low.
+  if (lightOn && pet.algae < 30) {
+    const int pearlXs[3] = {
+        tankX + 46,
+        tankX + tankW * 43 / 100 + 38,
+        tankX + tankW * 43 / 100 + 68,
+    };
+    const int pearlCount = (rank >= 3) ? 3 : 1;
+    for (int i = 0; i < pearlCount; ++i) {
+      const int lift = ((animFrame * 13 + i * 29) % 88) + 26;
+      const int bx = pearlXs[i] + (((animFrame + i) & 1) ? 2 : -2);
+      const int by = std::max(waterTop + 12, sandTop - 78 - lift);
+      drawOutlinedBubble(renderer, bx, by, (i == 1) ? 5 : 4);
+    }
+  }
+
   // Decor milestones: Castle at Rank 2, Treasure Chest at Rank 3, and both
   // at Rank 4+.
   const bool castleVisible = (rank == 2) || (rank >= 4);
@@ -183,6 +226,31 @@ void drawAquariumEnvironment(GfxRenderer& renderer, const AquariumLayout& layout
   for (int w = 0; w < pet.waste; ++w) {
     fishart::drawOutlinedPackedSprite(renderer, fishart::kPoop, tankX + 135 + w * 48,
                                       sandTop - fishart::kPoop.height + 2, 1, false);
+  }
+
+  // Badge rare plants & decor (honors Rare Loadout & Aquascape Presets).
+  if (isRareVisible(pet, RareAmphora)) {
+    const int ax = tankX + tankW * 13 / 100;
+    const int ay = sandTop - fishart::kRareAmphora.height + 2;
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kRareAmphora, ax, ay, 1, false);
+    const int lift = ((animFrame * 14) % 42) + 8;
+    drawOutlinedBubble(renderer, ax + fishart::kRareAmphora.width - 4 + ((animFrame & 1) ? 2 : -2),
+                       std::max(waterTop + 12, ay - lift), 5);
+  }
+  if (isRareVisible(pet, RareMarimo)) {
+    const int mx = tankX + tankW * 55 / 100 + ((animFrame & 3) == 1 ? 1 : ((animFrame & 3) == 3 ? -1 : 0));
+    const int my = sandTop - fishart::kRareMarimo.height + 2;
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kRareMarimo, mx, my, 1, false);
+    if (lightOn && pet.algae < 30) {
+      const int lift = ((animFrame * 11) % 36) + 8;
+      drawOutlinedBubble(renderer, mx + fishart::kRareMarimo.width / 2 + ((animFrame & 1) ? 1 : -1),
+                         std::max(waterTop + 14, my - lift), 4);
+    }
+  }
+  if (isRareVisible(pet, RareLotus)) {
+    const int lx = tankX + tankW * 47 / 100;
+    const int ly = waterTop - 12 + ((animFrame & 1) ? 1 : -1);
+    fishart::drawOutlinedPackedSprite(renderer, fishart::kRareLotus, lx, ly, 1, false);
   }
 }
 

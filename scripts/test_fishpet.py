@@ -26,6 +26,8 @@ DEFAULT_PROGRAM = ROOT / ".pio" / "build" / "simulator" / "program"
 
 MAGIC2 = b"FSH2"
 MAGIC3 = b"FSH3"
+MAGIC4 = b"FSH4"
+STATE_SIZE4 = 72
 STATE_SIZE3 = 64
 STATE_SIZE2 = 28
 SPECIES = ["Goldfish", "Guppy", "Betta", "Molly", "Pufferfish", "Catfish", "Neon Tetra", "Corydoras"]
@@ -100,10 +102,16 @@ def build_global_stats(completed_books: int) -> bytes:
 
 
 def parse_fsh3(data: bytes) -> dict:
-    if len(data) != STATE_SIZE3:
-        raise AssertionError(f"expected {STATE_SIZE3}-byte FSH3, got {len(data)} bytes")
-    if data[:4] != MAGIC3:
-        raise AssertionError(f"bad save magic {data[:4]!r}")
+    if len(data) == STATE_SIZE4 and data[:4] == MAGIC4:
+        badges = struct.unpack_from("<H", data, 64)[0]
+        rares = struct.unpack_from("<H", data, 66)[0]
+        special_eggs = data[68]
+    elif len(data) == STATE_SIZE3 and data[:4] == MAGIC3:
+        badges = 0
+        rares = 0
+        special_eggs = 0
+    else:
+        raise AssertionError(f"expected {STATE_SIZE4}-byte FSH4 or {STATE_SIZE3}-byte FSH3, got {len(data)} bytes {data[:4]!r}")
     return {
         "species": data[4],
         "growth": data[5],
@@ -126,6 +134,9 @@ def parse_fsh3(data: bytes) -> dict:
         "egg_count": data[60],
         "bonus_tankmates": data[61],
         "egg_flags": data[62],
+        "unlocked_badges": badges,
+        "rare_unlocks": rares,
+        "special_egg_count": special_eggs,
     }
 
 
@@ -326,7 +337,7 @@ def case_start_fresh(program: Path):
     now = int(time.time())
     save = build_fsh3(species=3, growth=4, seen_growth=4, seen_rank=5, hunger=80, algae=12, happy=85,
                       sick=0, waste=0, sleep_mode=2, feed_tally=0, tool_xp_today=0, age=10, care=200,
-                      last_saved=now, egg_count=1, bonus_tankmates=1 << 1, egg_flags=1)
+                      last_saved=now, egg_count=1, bonus_tankmates=1 << 1, egg_flags=3)
 
     proc, out = run_case(program, START_FRESH_CANCEL_SCRIPT, seeded_save=save)
     require_success(proc, "start fresh cancel")
@@ -334,7 +345,7 @@ def case_start_fresh(program: Path):
         raise AssertionError("cancelling Start Fresh erased the save")
     st = parse_fsh3(out)
     assert st["species"] == 3 and st["care"] == 200 and st["sleep_mode"] == 2, st
-    assert st["egg_count"] == 1 and st["bonus_tankmates"] == (1 << 1) and st["egg_flags"] == 1, st
+    assert st["egg_count"] == 1 and st["bonus_tankmates"] == (1 << 1) and st["egg_flags"] == 3, st
 
     proc, out = run_case(program, START_FRESH_SCRIPT, seeded_save=save)
     require_success(proc, "start fresh erase")
@@ -353,7 +364,7 @@ def case_start_fresh(program: Path):
     assert st["sleep_mode"] == 0, st
     assert st["hunger"] == 80 and st["algae"] == 12 and st["happy"] == 85, st
     assert st["feed_tally"] == 0 and st["tool_xp_today"] == 0, st
-    assert st["egg_count"] == 0 and st["bonus_tankmates"] == 0, st
+    assert st["egg_count"] == 0 and st["bonus_tankmates"] == 0 and st["egg_flags"] == 3, st
     print("  start fresh: cancel keeps state; confirm erases and allows a new fish with reset progress OK")
 
 
@@ -404,6 +415,85 @@ def case_mystery_eggs(program: Path):
     print("  mystery eggs: reading backfill, random hatch and low-rank waiting OK")
 
 
+def case_egg_cadence(program: Path):
+    now = int(time.time())
+    base = build_fsh3(species=0, growth=4, seen_growth=4, seen_rank=8, hunger=80, algae=12, happy=85,
+                      sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=20, care=420,
+                      last_saved=now, egg_flags=1)
+
+    # Hold Confirm opens the Tank Menu; Down selects "every 5 books"; Confirm saves.
+    menu_script = "1200:DOWN;1500:DOWN;1800:ENTER;2300:ENTER:900;3800:DOWN;4100:ENTER;5200:BACK;6200:QUIT"
+    proc, out = run_case(program, menu_script, seeded_save=base)
+    require_success(proc, "tank menu cadence")
+    if out is None:
+        raise AssertionError("tank menu cadence did not save")
+    st = parse_fsh3(out)
+    assert st["egg_flags"] == 3, st  # initialized + cadence index 1 (5 books)
+
+    # Five-book cadence awards two eggs for ten completed books.
+    stats_script = "1000:DOWN;1200:DOWN;1400:DOWN;1600:ENTER;2800:BACK;3800:QUIT"
+    five = build_fsh3(species=0, growth=4, seen_growth=4, seen_rank=8, hunger=80, algae=12, happy=85,
+                      sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=20, care=420,
+                      last_saved=now, egg_flags=3)
+    proc, out = run_case(program, stats_script, seeded_save=five,
+                         extra_files={".crosspoint/global_stats_crossink-simulator.bin": build_global_stats(10)})
+    require_success(proc, "five-book cadence backfill")
+    if out is None:
+        raise AssertionError("five-book cadence backfill did not save")
+    st = parse_fsh3(out)
+    assert st["egg_count"] == 2 and st["last_books_count"] == 10, st
+    assert st["egg_flags"] == 3, st
+
+    print("  egg cadence: Tank Menu changes to 5 books and 5-book milestones award correctly OK")
+
+
+def build_fsh4(species=0, growth=4, seen_growth=4, seen_rank=8, hunger=80, algae=12, happy=85,
+               sick=0, waste=0, sleep_mode=0, feed_tally=0, tool_xp_today=0, age=20, care=420,
+               last_saved=0, egg_count=0, bonus_tankmates=0, last_books_count=0, egg_flags=1,
+               unlocked_badges=0, rare_unlocks=0, special_egg_count=0, rare_hidden=0, tank_style=0):
+    buf = bytearray(build_fsh3(species, growth, seen_growth, seen_rank, hunger, algae, happy,
+                               sick, waste, sleep_mode, feed_tally, tool_xp_today, age, care,
+                               last_saved, egg_count=egg_count, bonus_tankmates=bonus_tankmates,
+                               last_books_count=last_books_count, egg_flags=egg_flags))
+    buf.extend(b"\x00" * (STATE_SIZE4 - STATE_SIZE3))
+    buf[0:4] = MAGIC4
+    struct.pack_into("<HHBHB", buf, 64, unlocked_badges, rare_unlocks, special_egg_count,
+                     rare_hidden, tank_style)
+    return bytes(buf)
+
+
+def case_badges_and_rares(program: Path):
+    now = int(time.time())
+    # 1. Completed books = 5 unlocks badges 0 ("First Finish", 2 bks) and 3 ("Book Club", 5 bks) -> 2 special eggs.
+    base = build_fsh4(last_saved=now)
+    enter_script = "1000:DOWN;1200:DOWN;1400:DOWN;1600:ENTER;3200:BACK;4200:QUIT"
+    proc, out = run_case(program, enter_script, seeded_save=base,
+                         extra_files={".crosspoint/global_stats_crossink-simulator.bin": build_global_stats(5)})
+    require_success(proc, "badges unlock")
+    assert out is not None and len(out) == STATE_SIZE4 and out[:4] == MAGIC4
+    badges, rares, special_eggs, hidden, style = struct.unpack_from("<HHBHB", out, 64)
+    assert badges == ((1 << 0) | (1 << 3)), f"expected badges 0x9, got {badges:#x}"
+    assert special_eggs == 2 and rares == 0 and hidden == 0 and style == 0
+
+    # 2. Open one Special Blind-Box Egg via Tank Menu index 5 -> 1 rare unlocked, 1 egg left.
+    open_script = ("1200:DOWN;1500:DOWN;1800:ENTER;2400:ENTER:900;"
+                   "3800:DOWN;4050:DOWN;4300:DOWN;4550:DOWN;4800:DOWN;5100:ENTER;"
+                   "6400:BACK;7200:QUIT")
+    proc, out2 = run_case(program, open_script, seeded_save=out)
+    require_success(proc, "open special blind box")
+    assert out2 is not None and len(out2) == STATE_SIZE4
+    badges2, rares2, special_eggs2, _, _ = struct.unpack_from("<HHBHB", out2, 64)
+    assert badges2 == badges and bin(rares2).count("1") == 1 and special_eggs2 == 1
+
+    # 3. Start Fresh + pick a new fish wipes all badges, rare unlocks, special eggs, hidden mask, and tank style.
+    proc, out3 = run_case(program, START_FRESH_PICK_SCRIPT, seeded_save=out2)
+    require_success(proc, "start fresh wipes badges")
+    assert out3 is not None and len(out3) == STATE_SIZE4
+    badges3, rares3, special_eggs3, hidden3, style3 = struct.unpack_from("<HHBHB", out3, 64)
+    assert (badges3, rares3, special_eggs3, hidden3, style3) == (0, 0, 0, 0, 0)
+    print("  badges & rares: FSH4 award, blind-box open, and Start Fresh full wipe OK")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Test the Fish Tank in the native simulator")
     parser.add_argument("--program", type=Path, default=DEFAULT_PROGRAM)
@@ -422,8 +512,10 @@ def main() -> int:
     case_sleep_screen(args.program)
     case_start_fresh(args.program)
     case_mystery_eggs(args.program)
+    case_egg_cadence(args.program)
+    case_badges_and_rares(args.program)
     print("Fish Tank simulator test passed: growth stages/species invariant, migration, tools, Start Fresh, "
-          "mystery eggs and save OK")
+          "mystery eggs, egg cadence, badges/rares and save OK")
     return 0
 
 

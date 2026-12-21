@@ -3,10 +3,32 @@
 **Base:** Original CrossInk `v2.0.0` (commit `2cdd6117`)  
 **Branch:** `vn-v2.0.0`  
 **Target Hardware:** Xteink X3 & X4 (ESP32-C3)  
-**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,021,632` bytes / `531,968` bytes free in OTA partition)  
-**SHA-256:** `22cff474df85e33caa2e42f0464dce89c74e2b5cf725dbdb5a4618044523f3b8`
+**Firmware Binary:** `releases/firmware-x3-x4-vn-v2.0.0.bin` (`6,040,992` bytes / `512,608` bytes free in OTA partition)  
+**SHA-256:** `8c064d8af5b28b616b7f2d68682c7bb00caed8a692b2832511916b003f27f598`
 
 ---
+
+## v2.1.0-inkquest — Reading Badges, Special Blind-Box Eggs & Aquascape Presets
+
+- **11 Reading Badges → Special Blind-Box Eggs (`FSH4`).** Harder milestones across books, pages, hours, and streaks award Special Blind-Box Eggs containing 11 exclusive freshwater rare items: **Angelfish**, **Kuhli Loach**, **Hillstream Loach**, **Bumblebee Goby**, **Glass Catfish**, **Axolotl**, **Baby Turtle**, **Marimo**, **Floating Lotus**, **Sunken Amphora**, and **Mini Torii Gate**. All 11 sprites are generated from 1-bit pixel-art source sheets via `scripts/gen_rare_sprites.py` into `FishPetRareSprites.h`.
+- **Interactive `Badges & Rare` checklist & popup.** Shows live `cur/target` progress for locked badges, cursor selection with `Confirm` to toggle `[ON]`/`(off)` tank visibility, `Right` for a zoomed sprite preview card, a `BADGE UNLOCKED!` popup on tank entry, and a toolbar indicator dot when Special Eggs are waiting.
+- **Aquascape Presets & Substrate Styles.** Tank Menu now offers `Preset` (`All / Custom`, `Zen Garden`, `Sunken Ruins`, `Natural`) and `Substrate` (`Classic Sand`, `Dark Gravel`, `River Pebbles`, `Zen White`). Opening extra Special Eggs after unlocking all 11 rares unlocks new substrates and awards `+10 Care`.
+- **Rare life & E-Ink polish.** Improved landmark spacing and swim lanes, Baby Turtle surfacing bubbles, Hillstream Loach wall resting, Bumblebee Goby hops, Marimo pearling bubbles, sleep-screen rare decor honoring loadout toggles, automatic `HALF_REFRESH` de-ghost after closing heavy overlays, and a rotating daily reading goal inside `Tank info`.
+- **Compatibility & reset.** Extended save format to 72-byte `FSH4` with seamless `FSH3`/`FSH2` migration. `Start Fresh` wipes all badges, rare unlocks, special eggs, hidden mask, and tank style bits.
+- **Testing/build.** Host model and community tests pass; all 11 `scripts/test_fishpet.py` simulator cases pass (including new `case_badges_and_rares`). ESP32-C3 firmware image: `6,040,992` bytes (`512,608` bytes free in OTA); RAM `75,708 / 327,680` bytes (`23.1%`); IRAM libc audit passed.
+
+## Virtual Aquarium — Tank Menu Extras & Ambient Life
+
+- **Tank Menu extras.** Holding Confirm now also offers **Refresh screen (de-ghost)** and **Tank info**. De-ghost is an explicit manual HALF refresh; automatic tank and sleep-screen updates remain FAST-only. Tank info shows fish/stage, rank, care XP, roster/bonus counts, egg progress, age and sleep mode.
+- **Ambient life.** Community fish dart toward falling food, Corydoras/Catfish forage toward waste, and healthy lit plants release pearling bubbles. Header, chooser and info spacing were tightened for the extra egg-progress row.
+- **Testing/build.** Existing host and simulator regressions pass. Firmware image: `6,026,096` bytes (`527,504` bytes free in OTA); RAM `75,532 / 327,680` bytes.
+
+## Virtual Aquarium — Configurable Egg Cadence & Tank Menu
+
+- **Tank Menu cadence.** Holding Confirm in the tank opens a `Tank Menu` with `Egg cadence: every 3 / 5 / 10 books`. The choice saves immediately and re-checks reading milestones under the new cadence; the default remains 3.
+- **Progress feedback.** The info row now shows `Next egg x/y` or `Eggs full`, together with a `Hold Confirm: Menu` hint. The Eggs badge and hatch reveal are unchanged.
+- **Compatibility.** Cadence lives in the existing `eggFlags` bits, so the 64-byte `FSH3` size and magic stay unchanged. Old saves default to 3 books. Start Fresh clears egg progress but preserves the chosen cadence.
+- **Testing/build.** Host tests cover cadence helpers, serialization, and 5/10-book awards. Simulator tests cover the long-press Tank Menu, selecting 5 books, and 5-book reading backfill. Firmware image: `6,026,096` bytes (`527,504` bytes free in OTA); RAM `75,532 / 327,680` bytes.
 
 ## Virtual Aquarium — Reading Mystery Eggs
 

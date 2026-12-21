@@ -5,7 +5,8 @@ schooling/Corydoras/Betta behavior, plant/hardscape expansion, and the
 source-sheet 1× line-art sprite/scenery upgrade (redrawn fish, plants,
 hardscape, crew, toolbar icons, bloated Pufferfish frames, and tank effects),
 the flicker-free FAST-only refresh policy, the Start Fresh reset option, and the
-reading-reward Mystery Eggs. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
+reading-reward Mystery Eggs, configurable egg cadence/progress, and the Tank Menu extras/ambient
+life. Save format is still `FSH3` (with `FSH2` migration); host model/community tests
 live in `test/fishpet/` and the simulator regression is
 `scripts/test_fishpet.py`.
 
@@ -498,7 +499,7 @@ introduced.
    regression renders ranks 1–8, rank-unlock announcements, the high-rank sleep
    screen, and legacy migration (`scripts/test_fishpet.py`); the generator
    reproduces its headers deterministically before the formatting pass. Flash
-   remains well inside the C3 budget (release image 6,021,632 bytes, 531,968
+   remains well inside the C3 budget (release image 6,026,096 bytes, 527,504
    bytes free in OTA; RAM 75,532 / 327,680); no full-screen buffer, PSRAM, or
    heap sprite allocation was added.
 10. **Scope:** responsive shared layout for X3 and X4; the interactive and sleep
@@ -520,8 +521,8 @@ introduced.
     full black flashes. The battery-saving 20 s auto-pause still stops drawing
     after no input and any button resumes it, but no longer triggers a
     full-refresh cleanup. Timer wakes continue to write no save state.
-13. **Start Fresh option:** the toolbar has an eighth **Fresh** slot (egg-plus
-    glyph) after Sleep. Pressing Confirm while Fresh is selected opens the
+13. **Start Fresh option:** the toolbar has a **Fresh** slot (egg-plus glyph)
+    after Sleep. Pressing Confirm while Fresh is selected opens the
     shared `ConfirmationActivity` prompt with Cancel as the default selection
     (Down then Confirm chooses Start Fresh). Confirming deletes
     `/.crosspoint/fishpet.dat` through `FishPetReward`, clears growth, care,
@@ -546,4 +547,29 @@ introduced.
     older saves read as zero and receive the capped first-run backfill. Host
     tests cover award/cap/serialization/roster/formation logic; simulator tests
     cover reading backfill, a random hatch, and waiting at rank 1. The hatch
-    screenshot is `docs/screenshots/fishpet_mystery_egg.png`.
+    screenshot is `docs/screenshots/fishpet_mystery_egg.png`. Configurable
+    cadence/progress (Phase 1A) is implemented in item 15; optional multiple
+    bonuses per species (Phase 1B) remain planned in
+    [fishpet-mystery-eggs-plan.md](fishpet-mystery-eggs-plan.md).
+
+15. **Configurable egg cadence and progress:** `eggFlags` bits 1–2 select
+    3 / 5 / 10 finished books per egg (default 3), stored in the existing
+    `FSH3` record with no size or magic change. Holding Confirm opens the Tank
+    Menu (a `OptionPopup` list with the three cadence choices); selecting a row
+    saves immediately and re-runs the reading check under the new cadence. The
+    info row shows `Next egg x/y` or `Eggs full` plus the `Hold Confirm: Menu`
+    hint. Start Fresh preserves the chosen cadence. Host tests cover cadence
+    helpers, serialization, and 5/10-book awards; simulator tests cover the
+    long-press menu, a 5-book selection, and 5-book reading backfill. The menu
+    screenshot is `docs/screenshots/fishpet_egg_cadence.png`. The same Tank
+    Menu also offers manual de-ghost refresh and Tank info (item 16).
+
+16. **Tank Menu extras and ambient life:** the Tank Menu also offers
+    **Refresh screen (de-ghost)** and **Tank info**. The refresh is a
+    user-selected HALF refresh only; automatic tank/sleep updates remain
+    FAST-only. Tank info overlays fish/stage, rank, care XP, roster/bonus
+    counts, egg progress, age and sleep mode. Ambient additions include
+    community fish darting toward feeding flakes, Corydoras/Catfish foraging
+    toward waste, and pearling bubbles on healthy lit plants. Header, chooser
+    and info spacing were tightened to fit the extra progress line. The Tank
+    Info screenshot is `docs/screenshots/fishpet_tank_info.png`.
